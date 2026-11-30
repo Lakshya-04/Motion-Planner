@@ -91,6 +91,8 @@ ros2 action send_goal /execute_coverage coverage_task_msgs/action/ExecuteCoverag
 # or as a parameter: ros2 run manipulation_manager manipulation_manager_node --ros-args -p coverage_json_path:=/abs/path/touch_up_coverage.json
 ```
 
+In the MuJoCo multi-stand pass set `MULTI_STAND_COVERAGE_JSON=/abs/touch_up_coverage.json` to run that plan instead of planning one (same scenario, so the same wall; make the plan with `--plan <the pass's coverage_output.json>` so the tool orientation and frame match). Measured 2026-11-30: a pass with an injected navigation failure ended at 7 of 10 columns (failed 4, 5, 9, scored coverage 70 %); the touch-up plan of those columns (3 strokes, 4.2 m) ran in a second pass: 3 of 3 strokes completed, 29 waypoints each, verify passed, peak 31.5 N; `touch_up_plan.py` on the two runs together reports 100 % done. n=1.
+
 Record that run too and repeat `touch_up_plan.py` on it until the message says nothing is left. Host pytest (`test/test_touch_up.py`) covers one missing strip, fully covered, speckle below the minimum, obstacle split, serpentine, the CLI and the manager schema; the manager run itself was not done.
 
 Not run: the node under ROS, RViz, Gazebo or MuJoCo; host pytest covers the core, replay CLI, marker to primitive path, gz command text and the MuJoCo box adapter (fake `mujoco`). The Gazebo `/marker` service limits above apply (GUI only, one `gz service` per marker; this adds about 8 calls per refresh).
