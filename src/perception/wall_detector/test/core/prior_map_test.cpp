@@ -123,13 +123,14 @@ TEST(PriorMapJson, WindowWallBecomesWallSceneWithOpeningsAndBox)
       "v_range_m", "plane_rms_mm", "spread_p95_mm", "spread_p99_mm"}) {
     EXPECT_TRUE(w.contains(k)) << k;
   }
-  ASSERT_EQ(scene["obstacles"].size(), 3u);  // window, door, cabinet
-  const auto & win = scene["obstacles"][0];
+  ASSERT_EQ(scene["obstacles"].size(), 1u);  // the cabinet
+  ASSERT_EQ(scene["openings"].size(), 2u);   // window, door
+  const auto & win = scene["openings"][0];
   EXPECT_EQ(win["kind"], "window");
   EXPECT_EQ(win["parent_wall"], 0);
   EXPECT_NEAR(win["uv_on_wall"]["u"][1].get<double>() - win["uv_on_wall"]["u"][0].get<double>(), 1.0, 1e-9);
   EXPECT_NEAR(win["uv_on_wall"]["v"][1].get<double>() - win["uv_on_wall"]["v"][0].get<double>(), 1.0, 1e-9);
-  const auto & box = scene["obstacles"][2];
+  const auto & box = scene["obstacles"][0];
   EXPECT_EQ(box["kind"], "box");
   // Cabinet centre y 2.8, depth 0.4: its back is at y 3.0 (on the wall), its front 0.4 m off it.
   EXPECT_NEAR(box["protrusion_max_m"].get<double>(), 0.4, 1e-9);
@@ -143,7 +144,7 @@ TEST(PriorMapJson, WindowSitsWhereTheJsonPutsIt)
   // Window centre (1.5, 3, 1.5) in the wall's (u, v).
   const Vec3 d = Vec3(1.5, 3.0, 1.5) - f.origin;
   const auto scene = priorMapToWallSceneJson(map, "x");
-  const auto & uv = scene["obstacles"][0]["uv_on_wall"];
+  const auto & uv = scene["openings"][0]["uv_on_wall"];
   const double uc = 0.5 * (uv["u"][0].get<double>() + uv["u"][1].get<double>());
   const double vc = 0.5 * (uv["v"][0].get<double>() + uv["v"][1].get<double>());
   EXPECT_NEAR(uc, d.dot(f.u), 1e-9);
@@ -172,7 +173,8 @@ TEST(PriorMapMerge, TwoCmOneDegreeKeepsMeasuredPoseAndPriorOpenings)
 
   const auto scene = mergedWallSceneJson(measured, map.surfaces[0], r, 7, "map", "scan+prior");
   EXPECT_EQ(scene["walls"][0]["id"], 7);
-  EXPECT_EQ(scene["obstacles"].size(), 2u);
+  EXPECT_EQ(scene["openings"].size(), 2u);
+  EXPECT_TRUE(scene["obstacles"].empty());
   EXPECT_TRUE(scene["walls"][0]["prior_merge"]["same_plane"].get<bool>());
 }
 

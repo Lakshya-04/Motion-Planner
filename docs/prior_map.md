@@ -28,7 +28,7 @@ mesh reader (vertices and face lists) is added here.
 | Plane frame | `normal` points to the robot side, `u = up x normal` (horizontal along a wall), `v = normal x u` (up the wall), `u x v = normal`; identical to `scene_model::PlaneFit` and `wall_scene.json` (`basis_u`, `basis_v`, `normal_outward`) | this repository |
 | Polygons | vertex lists, planar, no repeated closing vertex; the winding gives the normal by the right-hand rule when no `normal` is given | the OBJ and PLY face conventions (counter-clockwise seen from the front) |
 | Openings | holes in a surface (door, window, vent) with their own polygon in the same plane; the model of a wall with openings (a wall, its voids) follows [IFC](https://standards.buildingsmart.org/IFC/RELEASE/IFC4/ADD2_TC1/HTML/) (`IfcWall` with `IfcOpeningElement` voids filled by `IfcDoor` / `IfcWindow`), reduced to a polygon | buildingSMART IFC4 |
-| Coverage planner side | an opening becomes a flush obstacle region (`height 0`, bounding box in the wall's `u, v`; `kind` and `name` are kept), a box in front of the wall an obstacle region with its protrusion | `wall_scene.json` `obstacles[]`, `uv_on_wall` |
+| Coverage planner side | an opening becomes an `openings[]` entry (bounding box in the wall's `u, v`; `kind`, `name` and `origin` are kept), a box in front of the wall an obstacle region with its protrusion | `wall_scene.json` `openings[]` and `obstacles[]`, `uv_on_wall` |
 | Mesh formats | Wavefront OBJ (`v` / `f`, polygons fan-triangulated), ASCII PLY with a vertex list; no assumption on units or up axis: use `mesh_scale` (e.g. 0.001 for mm) and `transformPriorMap` (a Y-up export needs a 90 degree turn) | OBJ spec (Alias Wavefront), PLY (Turk, Stanford) |
 
 ## The `prior_surfaces` JSON
@@ -86,7 +86,7 @@ returns):
   JSON, not re-implement IFC.
 * Curved surfaces, vaulted ceilings: only planar polygons; a mesh is reduced to planes within the tolerances.
 * Non-rectangular wall outlines from a mesh (the rectangle is used) and openings recovered from a mesh (give them
-  in the JSON). A non-rectangular opening becomes its bounding box in the coverage planner, which is
+  in the JSON; a scan's holes are found by `detectOpenings`, `wall_detector/core/wall_detection.hpp`). A non-rectangular opening becomes its bounding box in the coverage planner, which is
   conservative (the box is avoided).
 * Semantic layers (materials, wall type, fire rating, storey), levels, units other than metres, binary PLY,
   textures, STL as a prior.
