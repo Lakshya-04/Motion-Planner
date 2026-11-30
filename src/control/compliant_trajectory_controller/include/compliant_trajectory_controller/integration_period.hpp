@@ -14,6 +14,11 @@ namespace compliant_trajectory_controller
 /// (the "Cartesian offset diverged" warning), snapping the tool back into the wall. Capping the step slows the
 /// compliance dynamics for that one cycle instead, which is harmless.
 ///
+/// Default cap (s) used when the parameter is not set, so a config that omits it (hardware_template.yaml, the Gazebo
+/// controllers.yaml) is protected too. With the shipped gains the explicit-Euler integrator goes unstable at
+/// dt = 22.5 ms (X/Y) and 27.5 ms (Z); 15 ms keeps a margin and is 1.5x the nominal 10 ms cycle.
+constexpr double kDefaultMaxIntegrationPeriodS = 0.015;
+
 /// max_dt_s <= 0 (or not finite) turns the cap off. A negative or non-finite dt is returned as 0 so the
 /// integrator never runs backwards.
 inline double cappedIntegrationPeriod(double dt_s, double max_dt_s)
