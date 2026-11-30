@@ -120,6 +120,53 @@ def retarget_z(out, lo, hi, margin=0.05):
         f.writelines(' '.join(v) + '\n' for v in cloud)
 
 
+SIM_FACE_X = 0.915          # the Gazebo world wall's face (the tool tip ends 6.5 cm short of the tcp plane x = 0.98)
+APPROACH_CLEARANCE_M = 0.03  # the planner's wall sits this far in front of the physical face, off the contact patch
+CURTAIN_TOP_M = 2.6         # top of the planning-scene wall: over the sim wall's 2 m top edge
+STOCK_HALF_WIDTH = 1.5      # the world generator centres the stock 3 m wall on y = 0 whatever the scene file says
+
+
+def sim_wall_pcd(scene_path, pcd_in, pcd_out, face_x=SIM_FACE_X - APPROACH_CLEARANCE_M, curtain_top=CURTAIN_TOP_M,
+                 margin=0.5):
+    """The cloud MoveIt's octomap is made of, for the whole sim wall instead of the contact patch only.
+
+    walls.pcd covers the patch (+0.05 m rim) at the tcp plane x = 0.98; the physical wall is 3 m x 2 m with its face
+    at x = 0.915. In the stand 1 approach of gazebo-final-onewall3 the OMPL path (277 points, 28 s) swung the tool
+    along the wall at tcp z 1.9 -> 1.5, x 0.90..0.96, y 0.7..1.2, above the patch's z 1.0..1.3: nothing there in the
+    planner's scene (and, with a full wall at x = 0.98, 6.5 cm of physical wall in front of it), 2.1 kN peak. Here
+    the wall is the union of the scene's and the stock extent (y +-`margin`, z 0..`curtain_top`) at `face_x`, 3 cm
+    in front of the face, and the patch keeps walls.pcd's own points at 0.98 so docking is unchanged (the patch's
+    box is cut out of the wall). Grid step 0.01 (the octomap resolution), label 0."""
+    with open(scene_path) as f:
+        w = json.load(f)['walls'][0]
+    header, patch, in_data = [], [], False
+    with open(pcd_in) as f:
+        for line in f:
+            if in_data and line.strip():
+                patch.append(line.split())
+            else:
+                header.append(line)
+                in_data = in_data or line.startswith('DATA')
+    py = [float(v[1]) for v in patch]
+    pz = [float(v[2]) for v in patch]
+    box = (min(py) - 1e-6, max(py) + 1e-6, min(pz) - 1e-6, max(pz) + 1e-6)
+    oy = w['origin_xyz'][1]
+    u0, u1 = w['u_range_m']
+    y_lo = min(oy + u0, -STOCK_HALF_WIDTH) - margin
+    y_hi = max(oy + u1, STOCK_HALF_WIDTH) + margin
+    step = 0.01
+    ny, nz = round((y_hi - y_lo) / step), round(curtain_top / step)
+    cloud = [[f'{face_x:.4f}', f'{y_lo + i * step:.4f}', f'{j * step:.4f}', '0'] for i in range(ny + 1)
+             for j in range(nz + 1)
+             if not (box[0] <= y_lo + i * step <= box[1] and box[2] <= j * step <= box[3])]
+    cloud += patch
+    header = [f'WIDTH {len(cloud)}\n' if h.startswith('WIDTH') else
+              f'POINTS {len(cloud)}\n' if h.startswith('POINTS') else h for h in header]
+    with open(pcd_out, 'w') as f:
+        f.writelines(header)
+        f.writelines(' '.join(v) + '\n' for v in cloud)
+
+
 def main():
     src, dst, dx, dy = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
     width = float(sys.argv[5]) if len(sys.argv) > 5 else PATCH_WIDTH
@@ -131,6 +178,8 @@ def main():
     if len(sys.argv) > 6 and sys.argv[6]:
         lo, hi = parse_patch_z(sys.argv[6])
         retarget_z(dst, lo, hi)
+    sim_wall_pcd(os.path.join(dst, 'smoke_wall_scene.json'), os.path.join(dst, 'walls.pcd'),
+                 os.path.join(dst, 'walls_sim.pcd'))
 
 
 if __name__ == '__main__':
