@@ -1,0 +1,13 @@
+# ackermann_steering_controller defaults for base mode `ackermann` (front-steer car-like drive).
+# Docs: https://control.ros.org/jazzy/doc/ros2_controllers/ackermann_steering_controller/doc/userdoc.html
+# Needs two steering joints (front) and two traction joints (rear); wheelbase, track and radii come from the profile.
+base_drive_controller:
+  ros__parameters:
+    type: ackermann_steering_controller/AckermannSteeringController
+    base_frame_id: base_footprint
+    odom_frame_id: odom
+    enable_odom_tf: false
+    open_loop: false
+    front_steering: true
+    reference_timeout: 0.5
+    use_stamped_vel: false
