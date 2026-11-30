@@ -4,7 +4,7 @@
        links    `${prefix}base_footprint`   on the ground, x forward, z up
                 `${prefix}base_link`        the body
                 `${prefix}lift_mount_link`  where the lift attaches (z up)
-       joints   none that are actuated: wheels and steering are fixed links; the vehicle
+       joints   none that are actuated by default (xacro arg actuated_wheels switches the wheels on): fixed links; the vehicle
                 controller drives the base, the planner only sees lift + arm.
      Add a base by (1) writing base/<name>.xacro with a `<name>_base` macro and (2) adding it to
      the table below. Select with `base:=<name>`. -->

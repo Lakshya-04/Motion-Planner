@@ -121,6 +121,17 @@ def test_missing_actuated_joints():
     assert bd.missing_actuated_joints(urdf, 'diff_drive') == ['r_wheel_joint']
 
 
+def test_missing_actuated_joints_ignores_ros2_control_joint_entries():
+    urdf = ('<robot><joint name="l_wheel_joint" type="fixed"/><joint name="r_wheel_joint" type="continuous"/>'
+            '<ros2_control name="s" type="system"><joint name="l_wheel_joint"/></ros2_control></robot>')
+    assert bd.missing_actuated_joints(urdf, 'diff_drive') == ['l_wheel_joint']
+
+
+def test_actuated_wheels_arg():
+    assert bd.actuated_wheels_arg('diff_drive') == bd.actuated_wheels_arg('mecanum') == 'true'
+    assert bd.actuated_wheels_arg('ackermann') == 'steering'
+
+
 def test_launch_declares_and_uses_the_arguments():
     with open(LAUNCH) as f:
         src = f.read()
@@ -129,4 +140,5 @@ def test_launch_declares_and_uses_the_arguments():
                 if isinstance(n, ast.Call) and getattr(n.func, 'id', '') == 'DeclareLaunchArgument'}
     assert {'base_controller', 'base_drive_mode'} <= declared
     assert "lc('base_controller')" in src and 'base_drive.select' in src
+    assert "mappings['actuated_wheels']" in src
     assert os.path.isdir(bd.CONFIG_DIR)
