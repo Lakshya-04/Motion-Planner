@@ -441,6 +441,7 @@ int main(int argc, char ** argv)
   // Default false: refuse to plan through cells the scan never actually covered rather than
   // assume they're clear. Set true once unscanned space is known to be safe to sweep through.
   const bool allow_unknown = node->declare_parameter<bool>("allow_unknown", false);
+  const double opening_margin_m = node->declare_parameter<double>("opening_margin_m", 0.05);
   // How output_json writes each waypoint's orientation: "quaternion", "rpy", or "both".
   const auto orientation_format =
     parseOrientationFormat(node->declare_parameter<std::string>("orientation_format", "both"));
@@ -529,6 +530,12 @@ int main(int argc, char ** argv)
     walls_pcd_path.c_str(), observed_cells, observed_mask.size(),
     100.0 * static_cast<double>(observed_cells) / static_cast<double>(observed_mask.size()));
 
+  {
+    const auto opening_obstacles =
+      coverage_planner::openingsToObstacles(scene.wall, scene.openings, opening_margin_m);
+    scene.obstacles.insert(
+      scene.obstacles.end(), opening_obstacles.begin(), opening_obstacles.end());
+  }
   const auto grid = coverage_planner::rasterizeWallCoverageGrid(
     scene.wall, scene.obstacles, tool_profile.coverage, resolution, scene.wall.pose.header.frame_id,
     observed_mask);
