@@ -11,7 +11,7 @@
 # where the tcp touches it, x = 0.98 (MULTI_STAND_WALL_DX is not supported: the world wall stays put).
 # Run, record in odom and score like run_manager_pass.sh.
 #   MULTI_STAND_WALL_DY / _WALL_WIDTH  the patch's start y (0.3) and width (0.9) in m; _WALL_DX must stay 0 (the world wall does not move)
-#   MULTI_STAND_FULL_WALL_SCENE=1  (default) MoveIt's planning scene gets the WHOLE sim wall (walls_scene.pcd, the world wall's face at x 0.98, 0.01 m grid,
+#   MULTI_STAND_FULL_WALL_SCENE=1  (default) MoveIt's planning scene gets the WHOLE sim wall (walls_scene.pcd, 0.01 m grid, 3 cm in front of the world wall's face (x 0.885; the patch keeps x 0.98),
 #                                  made by shift_wall_scene.py) instead of the contact patch walls.pcd, so free-space approaches plan around the
 #                                  rest of the wall; 0 = the patch only (old behaviour). Coverage, reachability, scoring and cuRobo keep walls.pcd.
 #   MULTI_STAND_PATCH_Z="lo,hi"    contact patch height in m (default 1.0,1.3; the tall wall is 0.6,2.0); moves the coverage scene, walls.pcd,
