@@ -1006,8 +1006,9 @@ between consecutive column starts. Summed over the snapshots of a stand: lift 6.
 to dock and stays at 0.0 to 0.1 m (`mujoco-main-liftcost`: lift 2.7 m over stand 0, 0.4 m over stand 1) are the ones where the arm
 reaches the top of the wall alone. Limits of this: the log has the arm state only at the start of each column (and at the first dock),
 so the travel inside a stroke is inferred, not sampled; `dock_ik_lift_cost_weight` was 2.0 in all four runs, so these runs do not show
-what the weight changes (the lift-low versus lift-high difference above came with the dock-IK continuity and the wall-dock flags, not
-with the weight).
+what the weight changes (the manager.yaml of `mujoco-main-liftcost` and `mujoco-final-tall` differ only in
+`wall_dock_after_navigate`, `wall_dock_planned_standoff` and `verify_result_path`, so the cause of the lift-low versus lift-high
+difference is not isolated).
 
 Scoring: each recording is scored twice with `score_run` (`docs/coverage_patterns.md`): `cov_wall` is the covered fraction of the wall
 minus the obstacle's own footprint, `cov_reach` the fraction of the wall minus the obstacle grown by the planner's 0.07 m
