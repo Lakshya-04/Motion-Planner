@@ -137,7 +137,7 @@ controller_interface::CallbackReturn JtacController::on_init()
       "redundancy_weights", std::vector<double>{10.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0});
   }
   if (!get_node()->has_parameter("max_integration_period_s")) {
-    get_node()->declare_parameter("max_integration_period_s", 0.0);
+    get_node()->declare_parameter("max_integration_period_s", kDefaultMaxIntegrationPeriodS);
   }
   max_integration_period_s_ = get_node()->get_parameter("max_integration_period_s").as_double();
   enable_redundancy_weighting_ = get_node()->get_parameter("enable_redundancy_weighting").as_bool();
