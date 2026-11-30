@@ -12,6 +12,7 @@ Column meanings. **ROS-free**: the library at the core of the package has no `rc
 |---|---|---|---|---|---|---|
 | [`core_types`](../src/common/core_types/README.md) | common | ROS-free core library | yes | no | no | none |
 | [`force_core`](../src/common/force_core/README.md) | common | ROS-free core library | yes | no | no | `core_types` |
+| [`gravity_core`](../src/control/gravity_core/README.md) | control | ROS-free core library | yes | no | no | none |
 | [`ros_adapters`](../src/common/ros_adapters/README.md) | common | ROS node or plugin (adapters) | no | no | no | `core_types` |
 | [`mobile_manipulator_description`](../src/description/mobile_manipulator_description/README.md) | description | Description (xacro, profiles, launch) | partly | no | no | none |
 | [`mobile_manipulator_moveit_config`](../src/description/mobile_manipulator_moveit_config/README.md) | description | ROS node or plugin (MoveIt config) | no | no | no | `compliant_trajectory_controller`, `ft_bridge_hardware`, `mobile_manipulator_description` |
@@ -36,11 +37,14 @@ Column meanings. **ROS-free**: the library at the core of the package has no `rc
 | [`stand_navigator`](../src/manipulation/stand_navigator/README.md) | manipulation | ROS node (Python) over a ROS-free core | partly | no | no | `stand_navigator_msgs` |
 | [`stand_navigator_msgs`](../src/manipulation/stand_navigator_msgs/README.md) | manipulation | Message package | no | no | no | none |
 | [`vamp_planner`](../src/manipulation/vamp_planner/README.md) | manipulation | ROS-free core library + plugins | yes | no | no | `core_types`, `motion_planner` |
+| [`cartesian_tracking_controller`](../src/control/cartesian_tracking_controller/README.md) | control | ROS node or plugin (chainable controller) | no | no | no | `diff_ik_core` |
 | [`compliant_trajectory_controller`](../src/control/compliant_trajectory_controller/README.md) | control | ROS node or plugin (controller) | no | no | no | `core_types`, `force_core`, `ft_bridge_hardware`, `mobile_manipulator_description`, `mobile_manipulator_profile`, `ros_adapters` |
 | [`ft_bridge_hardware`](../src/control/ft_bridge_hardware/README.md) | control | ROS node or plugin (hardware component) | no | no | no | none |
 | [`ft_conditioner`](../src/control/ft_conditioner/README.md) | control | ROS node | no | no | no | `core_types`, `force_core` |
 | [`lift_hardware`](../src/control/lift_hardware/README.md) | control | ROS node or plugin (hardware component) over a ROS-free core | partly | no | no | none |
 | [`sim_gazebo`](../src/simulation/sim_gazebo/README.md) | simulation | Simulator | no | no | is the simulator | `mobile_manipulator_description` |
+| [`base_localisation`](../src/perception/base_localisation/README.md) | perception | ROS nodes (python) over ROS-free scan matching and a derived IMU, plus `robot_localization`'s EKF | partly | no | no (works with both simulators) | none |
+| [`sim_realism`](../src/simulation/sim_realism/README.md) | simulation | ROS nodes (python) over ROS-free noise models | partly | no | no (works with both simulators) | none |
 | [`sim_isaac`](../src/simulation/sim_isaac/README.md) | simulation | Simulator (stub) | n/a | no | is the simulator | none |
 | [`sim_mujoco`](../src/simulation/sim_mujoco/README.md) | simulation | Simulator | partly | no | is the simulator | `coverage_planner`, `coverage_planner_msgs`, `coverage_task_msgs`, `ft_bridge_hardware`, `ft_conditioner`, `manipulation_manager`, `mobile_manipulator_description`, `mobile_manipulator_moveit_config`, `motion_planner_moveit`, `reachability`, `reachability_msgs`, `stand_navigator`, `stand_navigator_msgs`, `wall_detector` |
 
@@ -120,7 +124,7 @@ Plan passes over a wall from a scene file or an occupancy grid, with no robot.
 ### 5. Reachability maps for your own arm
 
 - Packages: `reachability` (core and tool), `reachability_msgs` and the ROS node if you want services. Optional: `reachability_moveit` to confirm stands with IK and collision checks.
-- Selected by: your arm as a chain YAML (`reachability/scripts/urdf_to_chain.py` from a URDF), the `rm4d_tool build` options, and for base-aware stands a profile with a `base:` section (`base_profile`).
+- Selected by: your arm as a chain YAML (`reachability/scripts/urdf_to_chain.py` from a URDF), the `rm4d_tool build` options, and for base-aware stands a profile with a `base:` section (`base_profile`). Which real platforms those bases are, with their sensor suites and sources: [base_catalog.md](base_catalog.md).
 - Try: `rm4d_tool build chain.yaml arm.rm4d`, then `rm4d_tool bands arm.rm4d --wall-x 0.8 --z-min 0.1 --z-max 3.0 --lift-max 1.5`, then `ros2 launch reachability reachability.launch.py map_file:=arm.rm4d`.
 - See [reachability.md](reachability.md).
 

@@ -115,6 +115,24 @@ is not (see below). The generator option `gravcomp` takes `True` (default, as de
 `0.0005 * effort`; lift 100 N s/m and 2 kg) chosen so the implicit-fast integrator stays stable at
 2 ms and a 100 Hz controller.
 
+### Gravity: `gravity_comp:=mujoco|core|none`
+
+| Value | What holds the arm | Use |
+|---|---|---|
+| `mujoco` (default) | MuJoCo `gravcomp` on every body before the F/T site | unchanged behaviour |
+| `core` | `gravcomp` off; the plugin adds a [`gravity_core`](../src/control/gravity_core/README.md) torque to every joint | what a real arm needs, and the way to test it |
+| `none` | `gravcomp` off, plain PD | shows the sag the PD alone gives |
+
+With `core` the plugin builds the model from the robot description it was loaded with (masses and centres of
+mass, mimic lift stages included) and, once per control period, adds `tau_g(q) / kp` to `ctrl` at the measured
+joint positions, next to the velocity feed-forward. The force range still clamps it. The tool is part of the
+model, so its weight is carried too; the F/T conditioner still removes it from the wrench as before.
+
+It is a hardware parameter (`gravity_feedforward`, set from `SIM_MUJOCO_GRAVITY_FF` by the launch). If it is on and
+the MJCF still has `gravcomp` bodies the plugin warns: gravity would be counted twice. An extra payload can be
+given with `gravity_payload_link`, `gravity_payload_mass` and `gravity_payload_cog`
+(`SIM_MUJOCO_GRAVITY_PAYLOAD_*`). Results of the three modes in [gravity_compensation.md](gravity_compensation.md).
+
 ## Tool force/torque
 
 Modelled like a real wrist sensor, nothing is pre-compensated:
@@ -292,6 +310,47 @@ A ray-cast depth sensor (`mj_multiRay` against the scene geoms) on the root link
 `depth_sensor_pose`, `depth_sensor_noise_m`, `depth_sensor_rate_hz`. Off by default and then the MJCF is unchanged.
 `live_octomap:=true` (with `move_group:=true`) feeds the cloud to MoveIt's octomap (`scripts/run_live_octomap.sh`).
 Details, the wall detector that consumes it and `scripts/run_depth_wall.sh` are in [perception_live.md](perception_live.md).
+
+## Lidar (`lidar:=true`)
+
+A 2D ray-cast lidar on the root link: a fan of `mj_multiRay` in the sensor's x-y plane against the scene geoms only (wall,
+obstacles), never the robot's own bodies. It publishes `sensor_msgs/LaserScan` on `/scan` in frame `lidar_link`; the launch file
+adds the static TF `base_footprint -> lidar_link`. Off by default and then the MJCF is unchanged.
+
+`platform:=<profile or base name>` fills the lidar and depth arguments (mounts, lidar range, field of view, rate, noise, depth rate) and
+the two frame names from that platform's `sensors:` suite; arguments you pass still win. See [base_catalog.md](base_catalog.md#feeding-a-suite-to-the-simulators).
+
+| Argument | Default |
+|---|---|
+| `lidar_pose` (`x y z roll pitch yaw`, root frame) | `0.45 0 0.2 0 0 0`: front edge of the stock footprint, 0.2 m up |
+| `lidar_angle_min_deg`, `lidar_angle_max_deg`, `lidar_angle_increment_deg` | -135, 135, 0.5 (541 rays) |
+| `lidar_range_min_m`, `lidar_range_max_m`, `lidar_rate_hz` | 0.05, 10, 10 |
+| `lidar_noise_m` (Gaussian on the range), `lidar_dropout` (chance a hit is lost), `lidar_seed` | 0, 0, 12345 |
+
+Ranges follow the `LaserScan` convention: `+inf` for no hit or beyond `range_max`, `-inf` inside `range_min`, `NaN` for a dropped
+return. Noise and dropout are seeded, so a run repeats. It sees only a horizontal slice at the mount height: the stock smoke wall
+spans 0.8 to 1.5 m, so a lidar at 0.2 m does not see it (a floor-standing box is seen). Rays are cast at one instant per scan, no
+motion distortion, no intensity, no glass or reflectivity effects. `stand_navigator` reads the scan with
+`obstacle_scan_topic:=/scan`; it treats the scan frame as the base frame, which with the lidar on the front edge makes the
+measured clearance the gap in front of the base.
+
+```bash
+bash $(ros2 pkg prefix sim_mujoco)/lib/sim_mujoco/run_lidar_stop.sh                      # with lidar: stops short of the box
+LIDAR_STOP_LIDAR=0 bash $(ros2 pkg prefix sim_mujoco)/lib/sim_mujoco/run_lidar_stop.sh   # without: drives into it
+```
+
+`run_lidar_stop.sh` puts a 0.3 x 0.3 x 0.6 m box in the straight path between a staging pose and the first stand (the box is not in
+the scene the planner sees), drives there through `navigate_to_stand` and checks the scan against the box geometry first. Results
+are in the changelog. Without the lidar the base drives into the box, stalls on contact and the navigator ends with
+`NAVIGATION_STUCK` after 20 s. The sim log's unexpected-contact scan reports nothing there (the box is touched, not penetrated), so
+contact is measured as the true footprint (odom) reaching the box face.
+
+## IMU (`imu:=true`)
+
+Default `false`: nothing starts. With `true` (needs `base_motion:=true`) `sim_imu_node` of `base_localisation` publishes `sensor_msgs/Imu` on `/imu` in frame `imu_link`,
+derived from the base twist (yaw rate on the gyro z, the twist derivative plus `w x v` and gravity on the accelerometer, no orientation), and the launch file adds
+the static TF to `imu_link` at `imu_pose`. The plugin's own gyro and accelerometer sensors are not used. Noise and bias off; `imu_gyro_noise`,
+`imu_gyro_bias`, `imu_accel_noise`, `imu_accel_bias` as in Gazebo. `localisation:=true` adds the EKF ([localisation.md](localisation.md)). Unit-tested; the launch path is not run here.
 
 ## MuJoCo 4 notes
 
@@ -940,6 +999,19 @@ sim (`wall_world.py`), a blocked region for the coverage planner and a surface i
 | `two_panels` | 0.9 m | full-height 40 mm rib, 30 mm proud, between the panels | multi-stand (two stands) |
 | `two_panels_plain` | 0.9 m | none (control) | multi-stand |
 | `two_panels_tall` | 0.9 m, wall z 0.3..2.3 m | none; patch z 0.6..2.0 m, so the lift has to telescope | multi-stand |
+
+Lift use in the tall pass (measured 2026-11-30 from `manager.log` `ARMSTATE` lines of three recorded MuJoCo runs: `mujoco-final-tall`,
+`night-allon-s02`, `night-nochain`; one run each). The lift does the vertical travel of the strokes: the `before_dock_wall_column_N`
+snapshots alternate between a lift of 0.01 to 0.05 m and 1.14 to 1.24 m (a swing of about 1.14 m of the 1.5 m stroke per column,
+`night-nochain` stand 0 differs only where the recovery re-docked), while the six arm joints change by about 1.1 rad in total
+between consecutive column starts. Summed over the snapshots of a stand: lift 6.0 m and arm 16.5 rad (stand 0), lift 3.8 m and arm
+14.1 rad (stand 1); the arm figure is dominated by the first dock (about 10 rad, stow to docked). The runs where the lift moves only
+to dock and stays at 0.0 to 0.1 m (`mujoco-main-liftcost`: lift 2.7 m over stand 0, 0.4 m over stand 1) are the ones where the arm
+reaches the top of the wall alone. Limits of this: the log has the arm state only at the start of each column (and at the first dock),
+so the travel inside a stroke is inferred, not sampled; `dock_ik_lift_cost_weight` was 2.0 in all four runs, so these runs do not show
+what the weight changes (the manager.yaml of `mujoco-main-liftcost` and `mujoco-final-tall` differ only in
+`wall_dock_after_navigate`, `wall_dock_planned_standoff` and `verify_result_path`, so the cause of the lift-low versus lift-high
+difference is not isolated).
 
 Scoring: each recording is scored twice with `score_run` (`docs/coverage_patterns.md`): `cov_wall` is the covered fraction of the wall
 minus the obstacle's own footprint, `cov_reach` the fraction of the wall minus the obstacle grown by the planner's 0.07 m

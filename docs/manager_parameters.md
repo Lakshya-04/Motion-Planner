@@ -35,7 +35,7 @@ With the lift free the IK tends to dock with the lift near its start and the too
 | Parameter | Default | Meaning |
 |---|---|---|
 | `dock_ik_reach_fraction` | 0.0 | Wanted upper bound of tool distance from the `arm_base_frame` origin over `dock_ik_reach_m`. 0 = off. |
-| `dock_ik_lift_cost_weight` | 2.0 | Multiplier of the lift (linear joint) delta in the dock IK candidate cost, so arm motion is preferred over lift motion. 1.0 restores the unweighted ordering. The `dock_ik_max_dq_rad` rejection stays on the raw delta. |
+| `dock_ik_lift_cost_weight` | 2.0 | Multiplier of the lift (linear joint) delta in the dock IK candidate cost, so arm motion is preferred over lift motion. 1.0 restores the unweighted ordering. The `dock_ik_max_dq_rad` rejection stays on the raw delta. Ignored when the profile has `joint_costs`: the choice then ranks by `cost_i * |dq_i| / range_i` per joint, like the planners. |
 | `dock_ik_reach_m` | 0.0 | Arm reach (m) from the `arm_base_frame` origin. Must be > 0 for the preference to act. |
 | `dock_ik_lift_joint` | 0 | Index of the lift joint in the planning group. |
 | `dock_ik_lift_min_m`, `dock_ik_lift_max_m` | 0.0, 1.5 | Stroke the proposed lift is clamped into. |
@@ -77,7 +77,8 @@ Declared in `retiming_wiring.cpp`. Only `retime` is read when it is false. Gtest
 | Parameter | Default | Meaning |
 |---|---|---|
 | `retime_tcp_link` | "" | Link whose speed is held constant on contact seams. Empty: the child link of the last active joint of the planning group. |
-| `retime_accel` | 2.0 | Acceleration limit used for both seams and transitions (the limits are the model's velocity limits, with this acceleration). |
+| `retime_accel` | 2.0 | Acceleration limit used for both seams and transitions (the limits are the model's velocity and acceleration limits; this value is only the fallback for a joint that has no acceleration limit in the model). |
+| `retime_vel_scale` | 1.0 | Scale (0.01 to 1) on the joint velocity limits of both seams and transitions. It can only slow things down: 1.0 is already the model's limit, so there is no faster free-space setting here. It is not a free-space-only knob; see [tcp_speed.md](tcp_speed.md). |
 | `retime_seam_jerk` | 20.0 | Jerk limit of contact seams (Ruckig smoothing). |
 | `retime_transition_jerk` | 0.0 | Jerk limit of transitions; 0 leaves the transition time-optimal without a jerk limit. |
 | `retime_transition_jerk_ratio` | 0.0 | Opt-in Ruckig smoothing of free-space transitions: jerk limit = ratio x each joint's acceleration limit. 0 = off (plain TOTG). Off by default: with 4.0 Ruckig failed on short moves in the MuJoCo run (66-72 planning failures per run). |
@@ -112,13 +113,14 @@ fails (no fresh plane, timeout) is retried inside the same budget and then count
 retry applies). The log line is "wall dock: standoff error .. mm, yaw error .. rad", and with `verify_result_path` the result carries a
 `wall_dock` list (per stand: `ok`, `abort`, `attempts`, `wall_gap_error_m`, `wall_yaw_error_rad`, `message`). The action has no tolerance
 fields of its own (the dock node's `tolerance_standoff_m` and `tolerance_yaw_rad` decide when it reports success); the two tolerances below are the manager's.
-Host gtest: `wall_dock_gate_test`; not built in the ROS image and not run in a sim.
+Host gtest: `wall_dock_gate_test`. The node's `facing_rad` has to be the base axis that faces the wall.
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `wall_dock_after_navigate` | false | Enables the step. |
 | `wall_dock_action` | "wall_dock" | Name of the WallDock action. |
 | `wall_dock_standoff_m` | 0.30 | Goal standoff from the reference point to the plane. |
+| `wall_dock_planned_standoff` | false | Use each stand's planned standoff (arm base to the plan's wall) instead of `wall_dock_standoff_m`, so the dock does not pull the base off the stand. |
 | `wall_dock_timeout_s` | 0.0 | Goal timeout; 0 uses the dock node's default. |
 | `wall_dock_max_attempts` | 2 | WallDock goals sent per stand arrival at most (minimum 1). |
 | `wall_dock_standoff_tol_m` | 0.02 | Largest accepted absolute standoff error. |
@@ -139,6 +141,32 @@ Between two columns of one stand the manager retracts and then plans an approach
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `chain_columns` | false | Try the straight chained approach between columns of one stand. |
+| `chain_columns` | true | Try the straight chained approach between columns of one stand. |
 | `chain_max_shift_m` | 0.4 | Longest distance (m) between the previous dock pose and the next approach pose that is still chained. |
-| `serpentine_columns` | false | Keep the plan's up/down direction per column, retract (straight, fsp fallback) at the stroke END, lower the tool before a stow from the top; use with `double_pass:=false`. Mock playback 3 x 2 m: 16/19 columns, 1090 s vs 15/19, 1179 s. |
+| `serpentine_columns` | true | Keep the plan's up/down direction per column, retract (straight, fsp fallback) at the stroke END, lower the tool before a stow from the top; use with `double_pass:=false`. Mock playback 3 x 2 m: 16/19 columns, 1090 s vs 15/19, 1179 s. |
+| `contact_connectors` | true | Between two adjacent strips of one stand, slide along the wall in contact to the start of the next strip (one Cartesian move, force loop still engaged) instead of retract + dock + approach. Use with `serpentine_columns` and `chain_columns`. See below. |
+| `contact_connector_max_step_m` | 0.15 | Longest stroke-end to next-stroke-start distance (m) that still counts as adjacent (about 1.5 x the swath spacing). |
+| `contact_connector_plane_tol_m` | 0.02 | Largest offset (m) of that step along the wall normal (the two strips must lie on one wall plane). |
+
+### Contact connectors (`contact_connectors:=true`)
+
+A strip normally ends with unload, retract, dock and approach, so the tool leaves the wall between two neighbouring strips. With `contact_connectors` the manager keeps the tool on the wall instead: after the last pose of a stroke it checks `decideContactConnector` (`core/contact_connector.hpp`): the next column is of the same stand, the stroke reached its end, the arm is not stuck, the step to the next stroke's start is at most `contact_connector_max_step_m`, it stays within `contact_connector_plane_tol_m` of one wall plane and the tool orientation is about the same. It then runs the column IK check on the next strip and one short Cartesian segment (all of it or none) to the next start, with the admittance and force target left engaged (no unload, no force ramp to zero, no retract). The next column skips its dock, approach and press and strokes straight on (serpentine: up, step over, down).
+
+Any refusal (not adjacent, other plane, IK chain broken), failed or short connector move falls back to the normal unload, retract and approach of that column; the run message ends with `contact connectors: N used, M fell back to retract/approach (last: reason)`. The last column of a stand always retracts. The check that nothing is between the strips is the Cartesian planner's own collision check of the connector move (the wall itself is excluded as for any contact segment); there is no separate obstacle test. Not run in a simulator yet, see the pull request.
+
+## Controller and frame names (what is parameterised, what is not)
+
+Naming follows the ros2_control convention: every controller is a node, and its `follow_joint_trajectory` action and its topics sit under the controller's name (the helper is the manager core header for controller names, gtested on the host).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `controller_name` | `combined_arm_lift_controller` | Node name of the JTAC controller; its action, its parameter service and the force topic hang off it. |
+| `follow_action_name` | `` (empty) | Full name of the `FollowJointTrajectory` action the manager sends to. Empty = `/<controller_name>/follow_joint_trajectory` (the previous behaviour). |
+| `target_force_topic` | `` (empty) | Full name of the force-setpoint topic (`std_msgs/Float64`). Empty = `/<controller_name>/target_force_n` (the previous behaviour). |
+| `z_offset_m` | 0.31 | Fixed z offset (m) between the frame the coverage JSON is authored in (`base_link`) and `base_footprint`. A property of the base, so another base needs its own value; no robot-profile field carries it yet. |
+| `planning_group` | `` (profile) | Empty = the profile's `groups.whole_body` (`lift_arm` for the shipped profiles). |
+| `group_joint_names` | `[]` | Joint names of the planning group; empty = derived from the profile. The built-in fallback lists in `manipulation_manager_node.cpp` (`lift_joint, arm_shoulder_pan_joint, ...` and `lift_prismatic_joint, joint1..6`) are used only when the group is neither the whole-body nor the arm group. |
+
+Still literal (each a default that only matters when the caller passes nothing): `kDefaultPlanningGroup = "lift_arm"` in `manipulation_manager.hpp` and `moveit_planning_backend.cpp` (the node always passes the profile's group), `coverage_pass_demo` `controller_name` default `lift_arm_controller` (a launch argument), `reachability_verified_node` `collision_group` `lift_arm`, `ik_group` `arm`, `ik_link` `tcp_link` and its 6-joint seeds, and the three legacy diagnostic nodes in `compliant_trajectory_controller` with a `joint1..6` chain. Sim scripts: `sim_gazebo/scripts/ready_pose.py` now takes `--profile` and `--group` (the group defaults to the profile's whole-body group; the `FREE` home pose list is still the UR10e one), and `contact_control_test.py` reads `JTAC_CONTROLLER_NAME`.
+
+Not compiled (the host has Humble headers, the stack builds on Jazzy): the node edit is three mechanical lines in `manipulation_manager_node.cpp`; the helper and its test were built and run on the host.

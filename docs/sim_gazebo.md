@@ -32,7 +32,7 @@ names, frames and home pose drive everything), `world`, `wall_scene`/`wall_id`/`
 the sensor `ft_sensor_tcp`), `payload_mass_kg` (initial payload for the conditioner, 0: calibrate),
 `ft_filter` (JTAC `ft_sensor.filter_coefficient`), `move_group` (also start MoveIt for planning, hardware `jtac_mock`),
 `jtac_position_only` (JTAC claims only the position command interface, see the manager pass),
-`base_motion`, `rgb_camera` (+ `rgb_camera_pose`, `rgb_camera_size`, `rgb_camera_rate_hz`), `rgb_camera_frame` (`base` | `world`), `arm_meshes` (default `true`) and `depth_sensor` (+ `depth_sensor_pose`, `depth_sensor_noise_m`, `depth_sensor_rate_hz`; the sensors are off by default, see
+`base_motion`, `rgb_camera` (+ `rgb_camera_pose`, `rgb_camera_size`, `rgb_camera_rate_hz`), `rgb_camera_frame` (`base` | `world`), `arm_meshes` (default `true`) and `lidar` (+ `lidar_pose` and the `lidar_*` arguments), `depth_sensor` (+ `depth_sensor_pose`, `depth_sensor_noise_m`, `depth_sensor_rate_hz`; the sensors are off by default, see
 below). Several containers on one Docker bridge share DDS
 multicast: give each simulation its own `ROS_DOMAIN_ID` (or `ROS_LOCALHOST_ONLY=1`), otherwise
 another stack's `/robot_description` can reach the gz controller manager.
@@ -127,6 +127,14 @@ Differences from MuJoCo: `VelocityControl` has no command timeout (a stale `/cmd
 acceleration limits (use `stand_navigator`'s), omni only (the profile `drive_type` is not applied, `vy` is not dropped for
 `diff`), and no odom noise. The manager pass with a free base is the multi-stand pass below.
 
+## Gravity check
+
+`ros2 run sim_gazebo gravity_check.py` starts the sim, drives home and a few poses through the joint trajectory
+controller, and compares the effort Gazebo reports for each joint at rest with the torque from
+[`gravity_core`](../src/control/gravity_core/README.md) for the same URDF. Exit code 0 when every joint is within
+`--tol` (default 2 N m or N). The telescopic stages are compared as outputs of their own, because Gazebo reports the
+lift joint alone. Result and numbers: [gravity_compensation.md](gravity_compensation.md).
+
 ## Depth sensor (`depth_sensor:=true`)
 
 Default `false`: nothing is added. With `true` the description gets `depth_sensor_link` (on `base_footprint` at
@@ -138,6 +146,25 @@ This is a rendered depth image: it sees every visual in the world (wall, obstacl
 ray cast against scene geoms. Headless rendering works in the `sim-gazebo` image with no display and no GPU: gz prints "Unable to open
 display ... Trying to run in headless mode" and renders in software (about 6144 points per scan at 5 Hz, no problem seen).
 
+## Lidar (`lidar:=true`)
+
+Default `false`: nothing is added. With `true` the description gets `lidar_link` (on `base_footprint` at `lidar_pose`, default
+`0.45 0 0.2 0 0 0`) with a gz-sim `gpu_lidar` (`lidar_angle_min_deg` -135, `lidar_angle_max_deg` 135, `lidar_angle_increment_deg` 0.5, so
+541 samples, `lidar_range_min_m` 0.05, `lidar_range_max_m` 10, `lidar_rate_hz` 10, optional Gaussian `lidar_noise_m`), the launch file adds the
+`Sensors` system to the world and `ros_gz_bridge` publishes `sensor_msgs/LaserScan` on `/scan` in frame `lidar_link` (TF from
+`robot_state_publisher`). Like the depth camera it is rendered, so it sees every visual in the world. Headless works in the
+`sim-gazebo` image with no display and no GPU (ogre2 in software): about 9.9 Hz, 541 rays, nothing else needed. In the empty world the
+sensor on the front face of the base returns `inf` on every ray, so the robot does not hit itself at that mount. No dropout option
+here, and gz prints a harmless warning that `gz_frame_id` is not in the SDF schema (the same as for the depth camera).
+
+`platform:=<profile or base name>` fills the lidar and depth arguments and the two link / frame names (`gz_lidar_frame`,
+`gz_depth_frame` in the xacro) from that platform's `sensors:` suite; arguments you pass still win. See
+[base_catalog.md](base_catalog.md#feeding-a-suite-to-the-simulators).
+
+`scripts/run_lidar_stop.sh` is the obstacle-stop check: empty world, a 0.3 x 0.6 x 0.6 m box with its face at x = 1.45 m, the base sent 3 m
+ahead through `navigate_to_stand` with `obstacle_scan_topic:=/scan` (`LIDAR_STOP_LIDAR=0` leaves the lidar and the topic off).
+Results are in the changelog. Without the lidar the base hits the box, gz pushes it back and the navigator ends with `NAVIGATION_STUCK`.
+
 ```bash
 bash $(ros2 pkg prefix sim_gazebo)/lib/sim_gazebo/run_depth_wall.sh      # needs wall_detector and coverage_planner too
 ```
@@ -148,6 +175,13 @@ median sensor-frame x equal to the wall distance), the fitted plane (normal with
 centre, extent), and that the coverage planner accepts the written scene. Result with 3 mm range noise: 6144 points,
 median x 0.8150 m (wall at 0.8150), normal error 0.008 degrees, plane error 0.08 mm, rms 2.99 mm, extent 0.95 x 0.64 m, coverage plan 14 waypoints
 and 1.02 m^2. At the home pose the fit is clean (the robot does not block the view); an arm raised in front of the sensor would appear in the cloud and is not filtered.
+
+## IMU (`imu:=true`)
+
+Default `false`: nothing is added. With `true` the description gets `imu_link` (on `base_footprint` at `imu_pose`, default `0 0 0.1 0 0 0`) with a gz-sim
+`imu` sensor at `imu_rate_hz` (100), the launch file adds `gz-sim-imu-system` to the world and bridges `/imu` to `sensor_msgs/Imu`. Noise and bias are
+off; `imu_gyro_noise`, `imu_gyro_bias`, `imu_accel_noise`, `imu_accel_bias` switch them on (Gazebo's gaussian `<noise>`, bias drawn once at start). The
+gz covariance fields stay 0. Used by the opt-in EKF, `localisation:=true` ([localisation.md](localisation.md)); `worlds/room.sdf` is the closed room that run uses.
 
 ## Colour camera (`rgb_camera:=true`)
 
@@ -275,7 +309,8 @@ coverage file, zero force target before disengage):
   gain of 0.1 /s (10 s time constant), so the arm settles slowly (the ready pose needs about 20 s; the calibration poses of
   `contact_control_test.py` do not settle in its 5 s moves and fail, so it keeps the default). A gain of 10
   (`position_proportional_gain`) makes the joints stiff and the contact bounces (8 kN peaks); the soft loop is part of
-  why the contact holds. Not fixed: a properly tuned joint model.
+  why the contact holds. The manager passes now set the gain to 2 (`position_gain:=`, see "Cause found" below); 0.1 left the arm behind the plan.
+  Not fixed: a properly tuned joint model.
 - JTAC's Cartesian offset clamp (3 mm instead of the default 0.1 m) made no difference to this pass and is not used.
 - The tool roll is -90 degrees because the UR10e ready pose has the same roll as in MuJoCo; the generic 6-DOF profile
   (smoke test pose, wrist roll -46.4 degrees) also ran end to end but its ACM only has adjacent pairs, and
@@ -535,6 +570,36 @@ Same-session runs of `run_multi_stand_pass.sh` (two stands, ten columns, no cuRo
   force peaks of 1820 N in the scored trace (583.9 N before the second-stand fix) are an unrelated problem of the Gazebo contact model that this pass shows and
   does not explain. The Gazebo two-stand pass is therefore still failing; the numbers above are single runs.
 
+- **Cause found (2026-11-26): the joint loop gain, not the planner, the tool or the contact model.** A baseline run on main (no options, headless, idle host)
+  gave 3 of 10 columns, coverage 0.32 (884 of 2790 cells), peak 1886 N, wall gap 57 mm, 1592 s. Its `manager.log`: 77 `approach attempt ... ended 0.13 to 0.91 m from the
+  approach pose` with `tool still moving after 4.0 s of settling` each time, 5 `dock failed`, and three columns that docked to 2 to 4 mm but
+  `17 to 85 deg off the standoff pose`, so no press. gz_ros2_control's position loop (`jtac_position_only`) has a gain of 0.1 /s, a 10 s time constant,
+  while a planned approach lasts 1 to 6 s: the joints are still converging when the manager looks, 4 s later. The 4 s settle check only watches the
+  tool position, which does not move when wrist 3 (the tool axis) turns, so it passes while the roll is tens of degrees off. Every failed column starts from that
+  half-converged arm (wrist joint winding to -4.4 rad in the log), which is what the earlier IK-branch notes above saw. The force peaks are the tool
+  meeting the wall in these off-pose arms. MuJoCo's position actuators are far stiffer (kp 10 N m/rad per N m of effort limit, `mjcf_generator.py`) and follow the plans.
+  **Fix:** launch argument `position_gain:=G` (xacro `gz_extra_params`, a second `<parameters>` file with `gz_ros_control.position_proportional_gain`),
+  and `run_multi_stand_pass.sh` now defaults `GZ_POSITION_GAIN` to 2.0 (the plugin default stays 0.1 everywhere else; `GZ_POSITION_GAIN=0.1` gives the old behaviour).
+  Same script, same map, headless, one run each unless noted (peak = scorer's ground truth; the feedback peak is the manager's conditioned wrench):
+
+  | gain /s | columns done | coverage | peak (score) | wall gap max | duration | scorer |
+  |---|---|---|---|---|---|---|
+  | 0.1 (main) | 3 of 10 | 0.32 | 1886 N | 57 mm | 1592 s | fails |
+  | 1 | 6 of 10 (10 `not pressing`, orientation) | 0.70 | 29.6 N | 22 mm | 421 s | fails |
+  | 2 (4 runs, the last one on the new script default) | 10 of 10 each | 1.00 each | 58.7, 50.9, 44.6, 53.5 N | 15, 12, 7, 13 mm | 540 to 559 s | passes 4 of 4 |
+  | 3 | 7 of 10 | 0.90 | 15 005 N | 56 mm | 534 s | fails |
+  | 4 | 8 of 10 | 0.96 | 17 036 N | 58 mm | 583 s | passes (coverage only; in-band 0.05) |
+
+  The usable window is narrow: at 3 /s and up the stiff joints bounce on the wall (the earlier 8 kN note under `jtac_position_only`), at 1 /s the
+  roll is still off at the dock. 2 /s is a measured sweet spot, not a derived one. At 2 /s the peak is 45 to 59 N against about 20 N in MuJoCo and the
+  in-band fraction is 0.45 to 0.53, so the force quality is still behind MuJoCo (why is not isolated; the soft tip and the 200 Hz controller are
+  suspects, not tuned here). The single-stand `run_manager_pass.sh` (4 columns, 930 cells) shows the same thing: at 0.1 /s on main, run 1 docked
+  nothing useful (coverage 0, peak 1131 N, 4 columns `not pressing` or `dock failed`), run 2 got coverage 1.0 with a 1100 N peak; at 2 /s 4 of 4 runs
+  have coverage 1.0, peaks 31 to 59 N, RMS error about 3 N, but only 24 to 34 % of the contact samples in the force band (the older 0.85 was at 0.1 /s). It
+  defaults to 2.0 now too (`GZ_POSITION_GAIN`). Not verified: other profiles, the spray pass (it keeps the plugin default, its 27 s seed move was
+  built for the slow loop), a tall wall, a loaded host beyond the load average of 19 seen during 2 of the gain-2 runs. A better fix would be a settle check that
+  includes the joints, or a properly tuned joint model; neither is done.
+
 - **Run after #157 (2026-11-21):** no `Start state out of bounds` error at all (0 of the 19 earlier ones), so the unclamped path was the Cartesian planner. The pass is still
   failing and was worse in this single run (1 / 9; the earlier run was 6 / 4, so the pass varies a lot between runs). What the log shows: the first dock approach on stand 0
   ends in one IK branch (`q2 = -0.62`), the next attempt jumps to another (`q2 = +2.49`, shoulder folded back) and every column after it fails `dock failed` from that
@@ -647,7 +712,7 @@ What this change adds (all opt-in or evaluation-only; the default sum is unchang
 - `contact_ground_truth.py` publishes `/ft_sensor/ground_truth_info` (`[pairs, points, filtered_pairs, sum_point_norm, max_point_norm, duplicate_points]`) and takes
   `include_other` / `exclude_other` (substrings of the other collision's name; empty = every pair). Example: `ros2 run sim_gazebo contact_ground_truth.py --ros-args -p include_other:="['wall']"`
   (the launch starts the node itself: pass the parameter in `sim.launch.py` to change it for a pass).
-- `record_run.py` writes `PATH.contacts.csv` beside `PATH` (`t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points`), same time base as `run.csv`.
+- `record_run.py` writes `PATH.contacts.csv` beside `PATH` (`t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others`), same time base as `run.csv`. `others` is the name of the collision the tool touches (several joined with `|`), from `/ft_sensor/ground_truth_others` (String); it says what was hit when a spike shows up.
 - The ground and the generated wall carry an explicit `<surface>` (friction, restitution 0, contact ode with the SDF defaults), commented as believed ignored by dartsim; a test
   (`test_wall_world.py`) checks every collision of both worlds has positive friction and contact parameters, a step of at most 1 ms and the Contact system.
 
@@ -745,3 +810,8 @@ The sim container runs as `--user 1000:1000` with `--gpus all`, `NVIDIA_DRIVER_C
 `__NV_PRIME_RENDER_OFFLOAD=1`, so the Gazebo GUI renders on the NVIDIA GPU of a hybrid-graphics laptop. `MULTI_STAND_TCP_SETTLE_TOL` (default 0.002 m) is the arm-arrival tolerance next to
 `MULTI_STAND_TCP_SETTLE`: with the position loop's 10 s time constant a larger settle time and a tighter tolerance make the dock check
 wait for the arm instead of rejecting a pose it is still approaching.
+
+### Which phase the Gazebo force spikes are in (gain 2, one wall, 2026-11-26)
+
+`w1-gz-onewall-gain2` (plain wall, position gain 2, 10/10 columns): 36 samples above 500 N, peak 4175 N. The contact points confirm a real impact (at the peak: 1 pair, 4 points, largest point 3320 N, sum 6529 N), and the tool did not move during the burst. Sim time was aligned to the manager's segment log through the `docked_wall_column_4` pose (tcp 0.998 0.748 1.009 at run.csv t=79.5). Samples above 300 N by phase: `dock` of column 4 (32 samples, the 4175 N peak: the dock move brings the tool to the wall at about 0.2 m/s and the tip arrives at x 0.993 against a wall at 0.98), `approach` of column 4 (105 samples, peak 1007 N at z 2.1) and `approach` of column 0 (475 samples, peak 756 N). Forces during an approach are a contact in free space, so something other than the wall is touched there; the new `others` column names it in the next run. Not yet explained: why the approach of column 0 touches anything.
+

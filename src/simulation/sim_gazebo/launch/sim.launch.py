@@ -8,6 +8,10 @@
   ros2 launch sim_gazebo sim.launch.py base_motion:=true                 # planar base on /cmd_vel, /odom, TF odom -> base_footprint
   ros2 launch sim_gazebo sim.launch.py rgb_camera:=true                  # gz colour camera -> /rgb_camera/image
   ros2 launch sim_gazebo sim.launch.py depth_sensor:=true                # gz depth camera -> /depth_sensor/points
+  ros2 launch sim_gazebo sim.launch.py lidar:=true                       # gz gpu_lidar -> /scan (LaserScan)
+  ros2 launch sim_gazebo sim.launch.py platform:=ranger_mini lidar:=true # lidar and depth values from the platform's sensors: suite
+  ros2 launch sim_gazebo sim.launch.py imu:=true                         # gz imu -> /imu (noise and bias off unless set)
+  ros2 launch sim_gazebo sim.launch.py base_motion:=true odom_realism:=typical imu:=true localisation:=true  # EKF -> /odometry/filtered
 
 What starts: gz sim (server only unless gui:=true), robot_state_publisher, the robot spawned from
 the description rendered with hardware:=gazebo from the profile's xacro args, ros_gz_bridge for
@@ -18,6 +22,8 @@ Sensors system, ogre2 renders headless in software),
 plus the broadcaster topic /force_torque_sensor_broadcaster/wrench (frame ft_sensor_link), and the controller spawners. The controller_manager
 lives inside the gz server (gz_ros2_control), not in a separate node.
 """
+import json
+import math
 import os
 import tempfile
 
@@ -32,10 +38,12 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from mobile_manipulator_description.sensor_suite import DEPTH_ARGS, LIDAR_ARGS, resolve_sensor_args
 from sim_gazebo import profile as prof
 from sim_gazebo import wall_world
 
 FT_FRAME = 'ft_sensor_link'   # raw wrench frame: the sensor body between flange and tool
+IMU_PLUGIN = '  <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>\n'
 SENSORS_PLUGIN = ('  <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">'
                   '<render_engine>ogre2</render_engine></plugin>\n')
 WORLD_CAMERA_MODEL = '''  <model name="rgb_camera_world">
@@ -123,16 +131,50 @@ def _launch(context):
     desc_pkg = get_package_share_directory('mobile_manipulator_description')
     base_motion = lc('base_motion') == 'true'
     depth = lc('depth_sensor') == 'true'
+    lidar = lc('lidar') == 'true'
+    sv = resolve_sensor_args({k: lc(k) for k in LIDAR_ARGS + DEPTH_ARGS}, lc('platform'), lidar, depth)
     mappings = prof.xacro_mappings(profile, 'gazebo')
+    if lc('position_gain'):
+        # the plugin's own ROS node is called gz_ros_control
+        mappings['gz_extra_params'] = _write_yaml(
+            {'gz_ros_control': {'ros__parameters': {'position_proportional_gain': float(lc('position_gain'))}}},
+            'sim_gz_gain_')
     if base_motion:
         mappings['gz_base_motion'] = 'true'
     if depth:
-        pose = [float(v) for v in lc('depth_sensor_pose').split()]
+        pose = [float(v) for v in sv['depth_sensor_pose'].split()]
         if len(pose) != 6:
             raise ValueError('depth_sensor_pose needs "x y z roll pitch yaw"')
         mappings.update(gz_depth_sensor='true', gz_depth_xyz=' '.join(map(str, pose[:3])),
-                        gz_depth_rpy=' '.join(map(str, pose[3:])), gz_depth_noise=lc('depth_sensor_noise_m'),
-                        gz_depth_rate=lc('depth_sensor_rate_hz'))
+                        gz_depth_rpy=' '.join(map(str, pose[3:])), gz_depth_noise=sv['depth_sensor_noise_m'],
+                        gz_depth_rate=sv['depth_sensor_rate_hz'], gz_depth_frame=sv['depth_sensor_frame'])
+    if lidar:
+        pose = [float(v) for v in sv['lidar_pose'].split()]
+        if len(pose) != 6:
+            raise ValueError('lidar_pose needs "x y z roll pitch yaw"')
+        lo, hi = math.radians(float(sv['lidar_angle_min_deg'])), math.radians(float(sv['lidar_angle_max_deg']))
+        step = math.radians(float(sv['lidar_angle_increment_deg']))
+        mappings.update(gz_lidar='true', gz_lidar_xyz=' '.join(map(str, pose[:3])),
+                        gz_lidar_rpy=' '.join(map(str, pose[3:])), gz_lidar_min_angle=repr(lo),
+                        gz_lidar_max_angle=repr(hi), gz_lidar_samples=str(int((hi - lo) / step + 1e-3) + 1),
+                        gz_lidar_min=sv['lidar_range_min_m'], gz_lidar_max=sv['lidar_range_max_m'],
+                        gz_lidar_rate=sv['lidar_rate_hz'], gz_lidar_noise=sv['lidar_noise_m'],
+                        gz_lidar_frame=sv['lidar_frame'])
+    imu = lc('imu') == 'true'
+    if imu:
+        pose = [float(v) for v in lc('imu_pose').split()]
+        if len(pose) != 6:
+            raise ValueError('imu_pose needs "x y z roll pitch yaw"')
+        mappings.update(gz_imu='true', gz_imu_xyz=' '.join(map(str, pose[:3])), gz_imu_rpy=' '.join(map(str, pose[3:])),
+                        gz_imu_rate=lc('imu_rate_hz'), gz_imu_gyro_noise=lc('imu_gyro_noise'),
+                        gz_imu_gyro_bias=lc('imu_gyro_bias'), gz_imu_accel_noise=lc('imu_accel_noise'),
+                        gz_imu_accel_bias=lc('imu_accel_bias'))
+    localise = lc('localisation') == 'true'
+    if localise and not (base_motion and lc('odom_realism') != 'off'):
+        raise ValueError('localisation:=true needs base_motion:=true and odom_realism:=good|typical|poor '
+                         '(with truth odometry there is nothing to filter)')
+    if localise and lc('localisation_scan_match') == 'true' and not lidar:
+        raise ValueError('localisation_scan_match:=true needs lidar:=true')
     rgb = lc('rgb_camera') == 'true'
     world_camera = ''
     if rgb:
@@ -154,17 +196,29 @@ def _launch(context):
         os.path.join(desc_pkg, 'urdf', 'mobile_manipulator.urdf.xacro'), mappings=mappings).toxml()
 
     world = lc('world') or os.path.join(pkg, 'worlds', 'empty.sdf')
+    rviz_world_wall = ''
     if lc('wall_scene'):
         world = os.path.join(tempfile.mkdtemp(prefix='sim_gazebo_world_'), 'wall.sdf')
-        wall_world.generate_world(lc('wall_scene'), world, wall_id=int(lc('wall_id')),
-                                  standoff=float(lc('standoff')))
-    if depth or rgb:
-        # the render sensors need the Sensors system in the world (ogre2; no display: gz falls back to headless)
+        shapes = wall_world.generate_world(lc('wall_scene'), world, wall_id=int(lc('wall_id')),
+                                           standoff=float(lc('standoff')))
+        if os.path.splitext(lc('wall_scene'))[1].lower() == '.json':
+            # RViz must draw the wall where the world put it (the scene file is in the as-mapped frame: plane x = 2 for the
+            # smoke wall, the world's is `standoff` in front of the base), so write the placed wall for mp_viz_scene
+            rviz_world_wall = os.path.join(os.path.dirname(world), 'rviz_world_wall.json')
+            with open(rviz_world_wall, 'w') as f:
+                json.dump(wall_world.world_wall_scene(shapes, int(lc('wall_id'))), f, indent=2)
+    if depth or rgb or lidar or imu:
+        # the render sensors need the Sensors system in the world (ogre2; no display: gz falls back to headless),
+        # the imu its own system
         with open(world) as f:
             sdf = f.read()
-        if 'gz-sim-sensors-system' not in sdf or world_camera:
-            if 'gz-sim-sensors-system' not in sdf:
+        need_sensors = (depth or rgb or lidar) and 'gz-sim-sensors-system' not in sdf
+        need_imu = imu and 'gz-sim-imu-system' not in sdf
+        if need_sensors or need_imu or world_camera:
+            if need_sensors:
                 sdf = sdf.replace('</world>', SENSORS_PLUGIN + '</world>', 1)
+            if need_imu:
+                sdf = sdf.replace('</world>', IMU_PLUGIN + '</world>', 1)
             sdf = sdf.replace('</world>', world_camera + '</world>', 1)
             world = os.path.join(tempfile.mkdtemp(prefix='sim_gazebo_world_'), 'world_sensors.sdf')
             with open(world, 'w') as f:
@@ -191,12 +245,21 @@ def _launch(context):
         bridged += ['/base/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
                     '/base/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
                     '/base/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V']
-        remaps += [('/base/cmd_vel', '/cmd_vel'), ('/base/odom', '/odom'), ('/base/tf', '/tf')]
+        # odom_realism on: the gz odometry becomes /odom_truth and its TF stays off /tf (sim_realism publishes both)
+        odom_real = lc('odom_realism') != 'off'
+        remaps += [('/base/cmd_vel', '/cmd_vel'), ('/base/odom', '/odom_truth' if odom_real else '/odom'),
+                   ('/base/tf', '/base/tf_truth' if odom_real else '/tf')]
     if rgb:
         bridged.append('/rgb_camera@sensor_msgs/msg/Image[gz.msgs.Image')
         remaps.append(('/rgb_camera', '/rgb_camera/image'))
     if depth:
         bridged.append('/depth_sensor/points@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked')
+        if lc('depth_realism') != 'off':
+            remaps.append(('/depth_sensor/points', '/depth_sensor/points_truth'))
+    if lidar:
+        bridged.append('/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan')
+    if imu:
+        bridged.append('/imu@sensor_msgs/msg/Imu[gz.msgs.IMU')
     bridge = Node(package='ros_gz_bridge', executable='parameter_bridge', output='screen',
                   arguments=bridged, remappings=remaps,
                   parameters=[{'use_sim_time': True}])
@@ -207,6 +270,39 @@ def _launch(context):
                               'world_frame': 'odom' if base_motion else 'world'}])
 
     actions = [gz, rsp, bridge, truth, spawn]
+    # the same RViz window as the MuJoCo sim (mp_rviz view.launch.py); on by default, skipped without a display or when
+    # mp_rviz is not installed, rviz:=false opts out
+    if lc('rviz').lower() in ('1', 'true', 'yes') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        try:
+            rviz_launch = os.path.join(get_package_share_directory('mp_rviz'), 'launch', 'view.launch.py')
+        except Exception as e:
+            print(f'sim_gazebo: RViz skipped, mp_rviz not found ({e})')
+            rviz_launch = None
+        if rviz_launch:
+            actions.append(IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(rviz_launch),
+                # this sim runs on /clock (robot_state_publisher, bridge and odom use sim time), so RViz must too, or
+                # every TF lookup against wall time fails and nothing shows
+                launch_arguments={'profile': lc('rviz_profile'), 'use_sim_time': 'true',
+                                  'markers': 'true', 'scene': lc('rviz_scene'), 'fixed_frame': 'odom',
+                                  'scene_frame': 'odom', 'plan_file': lc('rviz_plan_file'),
+                                  'wall_scene_json': lc('rviz_wall_scene') or rviz_world_wall or lc('wall_scene'),
+                                  'moveit_profile': lc('profile')}.items()))
+    if (base_motion and lc('odom_realism') != 'off') or (depth and lc('depth_realism') != 'off'):
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('sim_realism'), 'launch',
+                                                       'realism.launch.py')),
+            launch_arguments={'odom_realism': lc('odom_realism') if base_motion else 'off',
+                              'depth_realism': lc('depth_realism') if depth else 'off',
+                              'seed': lc('realism_seed'), 'overrides': lc('realism_overrides'),
+                              # the EKF publishes odom -> base_footprint instead when localisation is on
+                              'publish_tf': 'false' if localise else 'true', 'use_sim_time': 'true'}.items()))
+    if localise:
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('base_localisation'), 'launch',
+                                                       'localisation.launch.py')),
+            launch_arguments={'platform': lc('localisation_platform'), 'imu': 'true' if imu else 'false',
+                              'scan_match': lc('localisation_scan_match'), 'use_sim_time': 'true'}.items()))
     if lc('arm_meshes') == 'true':
         # gz resolves the description's model://ur_description/... URIs through GZ_SIM_RESOURCE_PATH; without it the UR links
         # have no visual and no collision geometry in gz (only the primitives of the lift, tool and sensor link exist)
@@ -264,6 +360,11 @@ def generate_launch_description():
                               description='wall_scene.json / SceneModel YAML; generates the world'),
         DeclareLaunchArgument('wall_id', default_value='0'),
         DeclareLaunchArgument('standoff', default_value='0.9', description='wall distance in front of the base (m)'),
+        DeclareLaunchArgument('rviz', default_value='true', description='open the same RViz window as the MuJoCo sim (mp_rviz); skipped without a display, rviz:=false opts out'),
+        DeclareLaunchArgument('rviz_profile', default_value='sim_overview', description='mp_rviz profiles/<name>.rviz'),
+        DeclareLaunchArgument('rviz_scene', default_value='true', description='also start mp_viz_scene.py (wall, plan columns, stands)'),
+        DeclareLaunchArgument('rviz_plan_file', default_value='', description='coverage_output.json the manager executes (plan columns)'),
+        DeclareLaunchArgument('rviz_wall_scene', default_value='', description='wall_scene.json for the wall display (default: wall_scene)'),
         DeclareLaunchArgument('gui', default_value='false', description='true opens the gz GUI (server only otherwise)'),
         DeclareLaunchArgument('controller', default_value='jtc', description='jtc | jtac | none'),
         DeclareLaunchArgument('ft_conditioner', default_value='false',
@@ -277,6 +378,9 @@ def generate_launch_description():
                               description='true: JTAC claims only the position command interface (closed gz position '
                                           'loop, slow and soft) instead of position + velocity (open loop on the '
                                           'velocity); the manager pass uses true'),
+        DeclareLaunchArgument('position_gain', default_value='',
+                              description='gz_ros2_control position_proportional_gain in 1/s (empty: the plugin default '
+                                          '0.1, a 10 s time constant; see docs/sim_gazebo.md)'),
         DeclareLaunchArgument('move_group', default_value='false',
                               description='also start move_group (planning only) for the manipulation manager'),
         DeclareLaunchArgument('base_motion', default_value='false',
@@ -284,13 +388,60 @@ def generate_launch_description():
                                           'VelocityControl, omni; the profile drive_type is not applied), nav_msgs/'
                                           'Odometry on /odom and TF odom -> base_footprint (OdometryPublisher); false '
                                           'pins the base to the world'),
+        DeclareLaunchArgument('platform', default_value='',
+                              description='profile or base name whose sensors: suite sets the lidar_* and depth_sensor_* '
+                                          'values and frames (explicit arguments still win); empty keeps the defaults. '
+                                          'lidar:= and depth_sensor:= still switch the sensors on'),
         DeclareLaunchArgument('depth_sensor', default_value='false',
                               description='true: gz depth_camera on base_footprint, PointCloud2 on /depth_sensor/points '
                                           'in frame depth_sensor_link (needs gz rendering, ogre2); false adds nothing'),
-        DeclareLaunchArgument('depth_sensor_pose', default_value='0.1 0 1.15 0 0 0',
-                              description='"x y z roll pitch yaw" of depth_sensor_link in base_footprint (x forward)'),
-        DeclareLaunchArgument('depth_sensor_noise_m', default_value='0.0', description='Gaussian range noise std, m'),
-        DeclareLaunchArgument('depth_sensor_rate_hz', default_value='5.0', description='depth sensor rate, Hz'),
+        DeclareLaunchArgument('depth_sensor_pose', default_value='',
+                              description='default 0.1 0 1.15 0 0 0, or from platform: "x y z roll pitch yaw" of depth_sensor_link in base_footprint (x forward)'),
+        DeclareLaunchArgument('depth_sensor_noise_m', default_value='', description='default 0.0, or from platform: Gaussian range noise std, m'),
+        DeclareLaunchArgument('depth_sensor_rate_hz', default_value='', description='default 5.0, or from platform: depth sensor rate, Hz'),
+        DeclareLaunchArgument('lidar', default_value='false',
+                              description='true: gz gpu_lidar on base_footprint, LaserScan on /scan in frame lidar_link '
+                                          '(needs gz rendering, ogre2); false adds nothing'),
+        DeclareLaunchArgument('lidar_pose', default_value='',
+                              description='default 0.45 0 0.2 0 0 0, or from platform: "x y z roll pitch yaw" of lidar_link in base_footprint (x forward)'),
+        DeclareLaunchArgument('lidar_angle_min_deg', default_value='', description='default -135.0, or from platform: first ray, degrees'),
+        DeclareLaunchArgument('lidar_angle_max_deg', default_value='', description='default 135.0, or from platform: last ray, degrees'),
+        DeclareLaunchArgument('lidar_angle_increment_deg', default_value='', description='default 0.5, or from platform: ray spacing, degrees'),
+        DeclareLaunchArgument('lidar_range_min_m', default_value='', description='default 0.05, or from platform: lidar minimum range, m'),
+        DeclareLaunchArgument('lidar_range_max_m', default_value='', description='default 10.0, or from platform: lidar maximum range, m'),
+        DeclareLaunchArgument('lidar_rate_hz', default_value='', description='default 10.0, or from platform: lidar rate, Hz'),
+        DeclareLaunchArgument('lidar_noise_m', default_value='', description='default 0.0, or from platform: Gaussian range noise std of the lidar, m'),
+        DeclareLaunchArgument('lidar_noise_m', default_value='0.0', description='Gaussian range noise std of the lidar, m'),
+        DeclareLaunchArgument('imu', default_value='false',
+                              description='true: gz imu on base_footprint, sensor_msgs/Imu on /imu in frame imu_link; false adds '
+                                          'nothing. Noise and bias are off (imu_gyro_noise, imu_gyro_bias, imu_accel_noise, '
+                                          'imu_accel_bias)'),
+        DeclareLaunchArgument('imu_pose', default_value='0 0 0.1 0 0 0',
+                              description='"x y z roll pitch yaw" of imu_link in base_footprint'),
+        DeclareLaunchArgument('imu_rate_hz', default_value='100.0', description='imu rate, Hz'),
+        DeclareLaunchArgument('imu_gyro_noise', default_value='0.0', description='gyro white noise std per sample, rad/s'),
+        DeclareLaunchArgument('imu_gyro_bias', default_value='0.0',
+                              description='std of the constant gyro bias drawn per axis at start, rad/s'),
+        DeclareLaunchArgument('imu_accel_noise', default_value='0.0',
+                              description='accelerometer white noise std per sample, m/s^2'),
+        DeclareLaunchArgument('imu_accel_bias', default_value='0.0',
+                              description='std of the constant accelerometer bias drawn per axis at start, m/s^2'),
+        DeclareLaunchArgument('localisation', default_value='false',
+                              description='true: robot_localization EKF (base_localisation) on /odom and /imu (and /scan with '
+                                          'localisation_scan_match) -> /odometry/filtered and TF odom -> base_footprint; '
+                                          'needs base_motion:=true and odom_realism on'),
+        DeclareLaunchArgument('localisation_platform', default_value='omni', description='diff | omni | ackermann'),
+        DeclareLaunchArgument('localisation_scan_match', default_value='false',
+                              description='true: also fuse lidar scan matching (needs lidar:=true)'),
+        DeclareLaunchArgument('odom_realism', default_value='off',
+                              description='off|good|typical|poor: wheel-odometry noise from sim_realism (needs base_motion:=true); '
+                                          'gz odometry becomes /odom_truth, the node publishes /odom and TF (docs/sim_realism.md)'),
+        DeclareLaunchArgument('depth_realism', default_value='off',
+                              description='off|good|typical|poor: depth noise from sim_realism (needs depth_sensor:=true); '
+                                          '/depth_sensor/points is the noisy cloud, the clean one is /depth_sensor/points_truth'),
+        DeclareLaunchArgument('realism_seed', default_value='-1', description='sim_realism seed, -1 = random'),
+        DeclareLaunchArgument('realism_overrides', default_value='',
+                              description='"odom.<field>=<v> depth.<field>=<v>" on top of the sim_realism presets'),
         DeclareLaunchArgument('arm_meshes', default_value='true',
                               description='true (default): make the UR meshes resolvable in gz (visual AND collision); false: the '
                                           'UR links are invisible and have no collision in gz (the old behaviour)'),

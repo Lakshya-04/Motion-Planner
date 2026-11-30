@@ -109,6 +109,13 @@ def test_base_motion_and_depth_off_by_default():
     assert all(s.get('type') != 'depth_camera' for s in robot.iter('sensor'))
 
 
+def test_extra_plugin_params_only_when_asked():
+    plugin = _render_with({}).find('gazebo/plugin')
+    assert len(plugin.findall('parameters')) == 1
+    plugin = _render_with({'gz_extra_params': '/tmp/gain.yaml'}).find('gazebo/plugin')
+    assert [p.text for p in plugin.findall('parameters')][1:] == ['/tmp/gain.yaml']
+
+
 def test_base_motion_frees_the_base():
     robot = _render_with({'gz_base_motion': 'true'})
     assert robot.find("joint[@name='sim_world_joint']") is None
@@ -127,6 +134,43 @@ def test_depth_sensor_is_a_gz_depth_camera_on_depth_sensor_link():
     s = robot.find("gazebo[@reference='depth_sensor_link']/sensor[@type='depth_camera']")
     assert s.find('topic').text == '/depth_sensor' and s.find('gz_frame_id').text == 'depth_sensor_link'
     assert float(s.find('camera/noise/stddev').text) == 0.003
+
+
+def test_lidar_off_by_default_and_a_gz_gpu_lidar_on_lidar_link():
+    assert _render_with({}).find("link[@name='lidar_link']") is None
+    robot = _render_with({'gz_lidar': 'true', 'gz_lidar_xyz': '0.4 0 0.3', 'gz_lidar_samples': '181',
+                          'gz_lidar_noise': '0.01'})
+    j = robot.find("joint[@name='lidar_joint']")
+    assert j.find('parent').get('link') == 'base_footprint' and j.find('origin').get('xyz') == '0.4 0 0.3'
+    s = robot.find("gazebo[@reference='lidar_link']/sensor[@type='gpu_lidar']")
+    assert s.find('topic').text == '/scan' and s.find('gz_frame_id').text == 'lidar_link'
+    assert int(s.find('lidar/scan/horizontal/samples').text) == 181
+    assert float(s.find('lidar/noise/stddev').text) == 0.01
+    assert float(s.find('lidar/range/max').text) == 10.0
+
+
+def test_lidar_and_depth_frames_can_be_renamed():
+    robot = _render_with({'gz_lidar': 'true', 'gz_lidar_frame': 'base_scan',
+                          'gz_depth_sensor': 'true', 'gz_depth_frame': 'front_camera_link'})
+    assert robot.find("link[@name='lidar_link']") is None and robot.find("link[@name='depth_sensor_link']") is None
+    s = robot.find("gazebo[@reference='base_scan']/sensor[@type='gpu_lidar']")
+    assert s.find('gz_frame_id').text == 'base_scan'
+    assert robot.find("joint[@name='lidar_joint']/child").get('link') == 'base_scan'
+    s = robot.find("gazebo[@reference='front_camera_link']/sensor[@type='depth_camera']")
+    assert s.find('gz_frame_id').text == 'front_camera_link'
+
+
+def test_imu_off_by_default_and_a_gz_imu_with_opt_in_noise_on_imu_link():
+    assert _render_with({}).find("link[@name='imu_link']") is None
+    robot = _render_with({'gz_imu': 'true', 'gz_imu_xyz': '0 0 0.2', 'gz_imu_gyro_noise': '0.002',
+                          'gz_imu_accel_bias': '0.05'})
+    j = robot.find("joint[@name='imu_joint']")
+    assert j.find('parent').get('link') == 'base_footprint' and j.find('origin').get('xyz') == '0 0 0.2'
+    s = robot.find("gazebo[@reference='imu_link']/sensor[@type='imu']")
+    assert s.find('topic').text == '/imu' and s.find('gz_frame_id').text == 'imu_link'
+    assert float(s.find('imu/angular_velocity/z/noise/stddev').text) == 0.002
+    assert float(s.find('imu/angular_velocity/z/noise/bias_stddev').text) == 0.0
+    assert float(s.find('imu/linear_acceleration/x/noise/bias_stddev').text) == 0.05
 
 
 def test_rgb_camera_off_by_default_and_a_gz_camera_on_rgb_camera_link():

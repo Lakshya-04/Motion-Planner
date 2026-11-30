@@ -11,12 +11,14 @@ find_package(ament_index_cpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(control_msgs REQUIRED)
+find_package(moveit_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(reachability_msgs REQUIRED)
 find_package(stand_navigator_msgs REQUIRED)
 find_package(coverage_task_msgs REQUIRED)
+find_package(coverage_planner_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(core_types REQUIRED)
 find_package(ros_adapters REQUIRED)
@@ -47,8 +49,10 @@ add_library(${PROJECT_NAME}_core
   src/core/base_stance_check.cpp
   src/core/stand_check.cpp
   src/core/coverage_task.cpp
+  src/core/coverage_plan_intents.cpp
   src/ros/execution/jtac_execution_adapter.cpp
   src/ros/coverage/coverage_output_json_source.cpp
+  src/ros/coverage/ros_coverage_source.cpp
 )
 
 target_link_libraries(${PROJECT_NAME}_core
@@ -67,8 +71,10 @@ target_compile_features(${PROJECT_NAME}_core PUBLIC c_std_99 cxx_std_17)
 
 ament_target_dependencies(${PROJECT_NAME}_core
   rclcpp
+  coverage_planner_msgs
   rclcpp_action
   control_msgs
+  moveit_msgs
 )
 
 # RM4D-backed ColumnReachabilityPort (adapters/): its own library so manipulation_manager_core stays free of
@@ -237,6 +243,13 @@ if(BUILD_TESTING)
     target_compile_features(serpentine_test PRIVATE cxx_std_17)
   endif()
 
+  ament_add_gtest(contact_connector_test test/contact_connector_test.cpp)
+  if(TARGET contact_connector_test)
+    target_include_directories(contact_connector_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(contact_connector_test core_types::core_types)
+    target_compile_features(contact_connector_test PRIVATE cxx_std_17)
+  endif()
+
   ament_add_gtest(stand_gate_test test/stand_gate_test.cpp)
   if(TARGET stand_gate_test)
     target_link_libraries(stand_gate_test ${PROJECT_NAME}_core core_types::core_types)
@@ -250,6 +263,11 @@ if(BUILD_TESTING)
   ament_add_gtest(coverage_output_json_source_test test/coverage_output_json_source_test.cpp)
   if(TARGET coverage_output_json_source_test)
     target_link_libraries(coverage_output_json_source_test ${PROJECT_NAME}_core core_types::core_types)
+  endif()
+
+  ament_add_gtest(coverage_plan_intents_test test/coverage_plan_intents_test.cpp)
+  if(TARGET coverage_plan_intents_test)
+    target_link_libraries(coverage_plan_intents_test ${PROJECT_NAME}_core core_types::core_types)
   endif()
 
   ament_add_gtest(wall_direction_test test/wall_direction_test.cpp)
@@ -375,6 +393,7 @@ ament_export_dependencies(
   rclcpp
   rclcpp_action
   control_msgs
+  moveit_msgs
   core_types
   ros_adapters
   motion_planner

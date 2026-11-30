@@ -28,6 +28,24 @@ depth_sensor:=true adds a simulated depth sensor (ray-cast, MuJoCo mj_multiRay a
                  and this launch file adds the static TF <root frame> -> depth_sensor_link. Off by
                  default: the MJCF is then unchanged.
 
+platform:=<profile or base name> takes the lidar and depth mounts, the lidar range, FOV, rate and noise, the depth rate
+                 and the sensor frame names from the platform's sensors: suite (docs/base_catalog.md); the lidar_* and
+                 depth_sensor_* arguments still override it. It switches nothing on: lidar:=true / depth_sensor:=true do.
+
+lidar:=true adds a simulated 2D lidar (ray-cast against the scene, not the robot) on the root link at lidar_pose
+                 "x y z roll pitch yaw" (default: base front, 0.2 m up): the plugin publishes sensor_msgs/LaserScan on
+                 /scan in frame lidar_link and this launch file adds the static TF <root frame> -> lidar_link.
+                 Default 270 degrees, 0.5 degree steps, 0.05 to 10 m, 10 Hz (lidar_* arguments). Off by default.
+
+imu:=true starts sim_imu_node (base_localisation): an IMU derived from the base odometry twist (gyro z = yaw rate,
+                 accelerometer from the twist derivative plus gravity; no orientation) on /imu in frame imu_link, plus the
+                 static TF <root frame> -> imu_link at imu_pose. Needs base_motion:=true. Noise and bias are off
+                 (imu_gyro_noise, imu_gyro_bias, imu_accel_noise, imu_accel_bias). Off by default.
+
+localisation:=true starts the robot_localization EKF of base_localisation on /odom, /imu (and /scan with
+                 localisation_scan_match:=true) -> /odometry/filtered and TF odom -> base_footprint. Needs base_motion:=true
+                 and odom_realism on (the EKF then owns the TF). Off by default.
+
 base_motion:=true adds a planar base (three joints under base_footprint, stiff position hold): send
                  geometry_msgs/Twist on /cmd_vel (body frame; vy ignored for diff / skid profiles,
                  limited to the profile's max velocities, zero after 0.5 s without a command); the plugin
@@ -39,6 +57,7 @@ conditioner:=true also starts the ft_conditioner node (raw /sim_mujoco/ft_raw ->
                  It starts uncalibrated (payload 0): call /ft_conditioner/capture_pose in several
                  poses and /ft_conditioner/identify, or pass payload_mass_kg / payload_cog.
 """
+import math
 import os
 import tempfile
 
@@ -54,6 +73,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from mobile_manipulator_description.sensor_suite import DEPTH_ARGS, LIDAR_ARGS, resolve_sensor_args
 from sim_mujoco.sim_noise import parse_sim_noise
 from sim_mujoco.generate import (command_joints, generate, jtac_overrides, load_profile, render_urdf,
                                  tool_payload)
@@ -103,16 +123,46 @@ def _setup(context, *args, **kwargs):
     scene = arg('scene') or None
     offset = [float(v) for v in arg('scene_offset').split()]
 
+    want_depth, want_lidar = arg('depth_sensor') == 'true', arg('lidar') == 'true'
+    sv = resolve_sensor_args({k: arg(k) for k in LIDAR_ARGS + DEPTH_ARGS}, arg('platform'), want_lidar, want_depth)
     depth = None
-    if arg('depth_sensor') == 'true':
-        pose = [float(v) for v in arg('depth_sensor_pose').split()]
+    if want_depth:
+        pose = [float(v) for v in sv['depth_sensor_pose'].split()]
         if len(pose) != 6:
             raise ValueError('depth_sensor_pose needs "x y z roll pitch yaw"')
-        depth = dict(pos=pose[:3], rpy=pose[3:], noise_std=float(arg('depth_sensor_noise_m')),
-                     rate_hz=float(arg('depth_sensor_rate_hz')))
+        depth = dict(pos=pose[:3], rpy=pose[3:], noise_std=float(sv['depth_sensor_noise_m']),
+                     rate_hz=float(sv['depth_sensor_rate_hz']))
+        os.environ['SIM_MUJOCO_DEPTH_FRAME'] = sv['depth_sensor_frame']
+    lidar = None
+    if want_lidar:
+        pose = [float(v) for v in sv['lidar_pose'].split()]
+        if len(pose) != 6:
+            raise ValueError('lidar_pose needs "x y z roll pitch yaw"')
+        lidar = dict(pos=pose[:3], rpy=pose[3:], angle_min=math.radians(float(sv['lidar_angle_min_deg'])),
+                     angle_max=math.radians(float(sv['lidar_angle_max_deg'])),
+                     angle_increment=math.radians(float(sv['lidar_angle_increment_deg'])),
+                     range_min=float(sv['lidar_range_min_m']), range_max=float(sv['lidar_range_max_m']),
+                     rate_hz=float(sv['lidar_rate_hz']), noise_std=float(sv['lidar_noise_m']),
+                     dropout=float(arg('lidar_dropout')), seed=int(arg('lidar_seed')))
+        os.environ['SIM_MUJOCO_LIDAR_FRAME'] = sv['lidar_frame']
+    gravity_comp = arg('gravity_comp')
+    if gravity_comp not in ('mujoco', 'core', 'none'):
+        raise ValueError("gravity_comp must be mujoco, core or none")
+    # mujoco: free per-body gravcomp (default). core: gravity_core feed-forward. none: PD only.
+    os.environ['SIM_MUJOCO_GRAVITY_FF'] = 'true' if gravity_comp == 'core' else 'false'
+    imu = arg('imu') == 'true'
+    localise = arg('localisation') == 'true'
+    if imu and arg('base_motion') != 'true':
+        raise ValueError('imu:=true needs base_motion:=true (the IMU is derived from the base odometry)')
+    if localise and not (arg('base_motion') == 'true' and arg('odom_realism') != 'off'):
+        raise ValueError('localisation:=true needs base_motion:=true and odom_realism:=good|typical|poor '
+                         '(with truth odometry there is nothing to filter)')
+    if localise and arg('localisation_scan_match') == 'true' and lidar is None:
+        raise ValueError('localisation_scan_match:=true needs lidar:=true')
     mjcf, skipped = generate(profile, render_urdf(profile), out_dir, scene=scene,
                              scene_offset=tuple(offset),
-                             base_motion=arg('base_motion') == 'true', depth_sensor=depth)
+                             base_motion=arg('base_motion') == 'true', depth_sensor=depth, lidar=lidar,
+                             gravcomp=gravity_comp == 'mujoco')
     for s in skipped:
         print(f'[sim_mujoco] skipped scene object {s}')
     print(f'[sim_mujoco] MJCF: {mjcf}')
@@ -140,8 +190,10 @@ def _setup(context, *args, **kwargs):
     # robot_description must also be a parameter of the JTAC node itself, see jtac_controller.yaml
     controller_args = ['--param-file', params_file] if jtac else []
 
+    depth_real = arg('depth_realism') != 'off' and depth is not None
     control_node = Node(package='controller_manager', executable='ros2_control_node',
-                        parameters=[robot_description, params_file], output='screen')
+                        parameters=[robot_description, params_file], output='screen',
+                        remappings=[('/depth_sensor/points', '/depth_sensor/points_truth')] if depth_real else [])
     rsp = Node(package='robot_state_publisher', executable='robot_state_publisher',
                parameters=[robot_description], output='screen')
     jsb = Node(package='controller_manager', executable='spawner',
@@ -168,19 +220,64 @@ def _setup(context, *args, **kwargs):
             nodes.append(IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(rviz_launch),
                 launch_arguments={'profile': arg('rviz_profile'), 'use_sim_time': 'false',
-                                  'markers': arg('rviz_markers'), 'scene': arg('rviz_scene')}.items()))
+                                  'markers': arg('rviz_markers'), 'scene': arg('rviz_scene'), 'fixed_frame': 'odom',
+                                  'scene_frame': 'odom', 'plan_file': arg('rviz_plan_file'),
+                                  'wall_scene_json': arg('rviz_wall_scene'),
+                                  # the wall geom of the generated MJCF is the wall the sim has; an explicit rviz_wall_scene wins
+                                  'wall_mjcf': '' if arg('rviz_wall_scene') or not arg('scene') else str(mjcf),
+                                  'moveit_profile': arg('profile')}.items()))
     if arg('base_motion') == 'true':
         # the plugin publishes the base pose as geometry_msgs only; this turns it into /odom and TF
+        odom_real = arg('odom_realism') != 'off'   # truth goes to /odom_truth without TF; sim_realism publishes /odom and TF
         nodes.append(Node(package='sim_mujoco', executable='base_odom.py', name='base_odom', output='screen',
                           parameters=[{'base_frame': (profile.get('frames', {}).get('world_base')
-                                                      or 'base_footprint')}]))
+                                                      or 'base_footprint'),
+                                       'odom_topic': 'odom_truth' if odom_real else 'odom',
+                                       'publish_tf': not odom_real}]))
     if depth is not None:
         root_frame = profile.get('frames', {}).get('world_base') or 'base_footprint'
         p, r = depth['pos'], depth['rpy']
         nodes.append(Node(package='tf2_ros', executable='static_transform_publisher', name='depth_sensor_tf',
                           arguments=['--x', str(p[0]), '--y', str(p[1]), '--z', str(p[2]),
                                      '--roll', str(r[0]), '--pitch', str(r[1]), '--yaw', str(r[2]),
-                                     '--frame-id', root_frame, '--child-frame-id', 'depth_sensor_link']))
+                                     '--frame-id', root_frame, '--child-frame-id', sv['depth_sensor_frame']]))
+    if lidar is not None:
+        root_frame = profile.get('frames', {}).get('world_base') or 'base_footprint'
+        p, r = lidar['pos'], lidar['rpy']
+        nodes.append(Node(package='tf2_ros', executable='static_transform_publisher', name='lidar_tf',
+                          arguments=['--x', str(p[0]), '--y', str(p[1]), '--z', str(p[2]),
+                                     '--roll', str(r[0]), '--pitch', str(r[1]), '--yaw', str(r[2]),
+                                     '--frame-id', root_frame, '--child-frame-id', sv['lidar_frame']]))
+    if imu:
+        root_frame = profile.get('frames', {}).get('world_base') or 'base_footprint'
+        pose = [float(v) for v in arg('imu_pose').split()]
+        if len(pose) != 6:
+            raise ValueError('imu_pose needs "x y z roll pitch yaw"')
+        nodes.append(Node(package='tf2_ros', executable='static_transform_publisher', name='imu_tf',
+                          arguments=['--x', str(pose[0]), '--y', str(pose[1]), '--z', str(pose[2]),
+                                     '--roll', str(pose[3]), '--pitch', str(pose[4]), '--yaw', str(pose[5]),
+                                     '--frame-id', root_frame, '--child-frame-id', 'imu_link']))
+        nodes.append(Node(package='base_localisation', executable='sim_imu_node', name='sim_imu', output='screen',
+                          parameters=[{'odom_topic': '/odom_truth' if arg('odom_realism') != 'off' else '/odom',
+                                       'gyro_noise': float(arg('imu_gyro_noise')), 'gyro_bias': float(arg('imu_gyro_bias')),
+                                       'accel_noise': float(arg('imu_accel_noise')),
+                                       'accel_bias': float(arg('imu_accel_bias')),
+                                       'seed': int(arg('realism_seed'))}]))
+    if localise:
+        nodes.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('base_localisation'), 'launch',
+                                                       'localisation.launch.py')),
+            launch_arguments={'platform': arg('localisation_platform'), 'imu': 'true' if imu else 'false',
+                              'scan_match': arg('localisation_scan_match')}.items()))
+    if arg('odom_realism') != 'off' or depth_real:
+        nodes.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('sim_realism'), 'launch',
+                                                       'realism.launch.py')),
+            launch_arguments={'odom_realism': arg('odom_realism') if arg('base_motion') == 'true' else 'off',
+                              'depth_realism': arg('depth_realism') if depth is not None else 'off',
+                              'seed': arg('realism_seed'), 'overrides': arg('realism_overrides'),
+                              # the EKF publishes odom -> base_footprint instead when localisation is on
+                              'publish_tf': 'false' if localise else 'true'}.items()))
     if conditioner:
         # raw wrench is in tool_mount_link (the sensor frame) and includes the payload weight; sign
         # +1 (the plugin reports the load the tool puts on the sensor); the sensor-to-tcp offset and
@@ -224,6 +321,10 @@ def generate_launch_description():
                                           'capture_pose / identify services'),
         DeclareLaunchArgument('payload_cog', default_value='0 0 0',
                               description='conditioner payload centre of gravity in the sensor frame'),
+        DeclareLaunchArgument('gravity_comp', default_value='mujoco',
+                              description='how the arm and lift are held against gravity: mujoco = free per-body '
+                                          'gravcomp (default), core = gravity_core torque feed-forward in the '
+                                          'plugin with gravcomp off, none = no compensation (PD sag, for tests)'),
         DeclareLaunchArgument('sim_noise', default_value='',
                               description='opt-in sensor non-idealities of the plugin, "key=value ..." with keys '
                                           'ft_noise_density (N/sqrt(Hz)), ft_bias_walk (N/sqrt(s)), ft_lowpass_hz, '
@@ -239,23 +340,72 @@ def generate_launch_description():
                               description='planar base (x, y, yaw) driven by geometry_msgs/Twist on /cmd_vel '
                                           '(omni or diff per the profile drive_type), odom on /odom and TF '
                                           'odom -> base_footprint; false keeps the base static'),
+        DeclareLaunchArgument('platform', default_value='',
+                              description='profile or base name whose sensors: suite sets the lidar_* and depth_sensor_* '
+                                          'values and frames (explicit arguments still win); empty keeps the defaults. '
+                                          'lidar:= and depth_sensor:= still switch the sensors on'),
         DeclareLaunchArgument('depth_sensor', default_value='false',
                               description='simulated ray-cast depth sensor: PointCloud2 on /depth_sensor/points, '
                                           'TF root -> depth_sensor_link; false leaves the MJCF unchanged'),
-        DeclareLaunchArgument('depth_sensor_pose', default_value='0.1 0 1.15 0 0 0',
-                              description='depth sensor mounting in the root link frame: "x y z roll pitch yaw" '
+        DeclareLaunchArgument('depth_sensor_pose', default_value='',
+                              description='default 0.1 0 1.15 0 0 0, or from platform: depth sensor mounting in the root link frame: "x y z roll pitch yaw" '
                                           '(x forward, z up)'),
-        DeclareLaunchArgument('depth_sensor_noise_m', default_value='0.0',
-                              description='Gaussian range noise of the depth sensor, m'),
-        DeclareLaunchArgument('depth_sensor_rate_hz', default_value='5.0', description='depth sensor rate, Hz'),
+        DeclareLaunchArgument('depth_sensor_noise_m', default_value='',
+                              description='default 0.0, or from platform: Gaussian range noise of the depth sensor, m'),
+        DeclareLaunchArgument('depth_sensor_rate_hz', default_value='', description='default 5.0, or from platform: depth sensor rate, Hz'),
+        DeclareLaunchArgument('lidar', default_value='false',
+                              description='simulated 2D ray-cast lidar: LaserScan on /scan, TF root -> lidar_link; '
+                                          'false leaves the MJCF unchanged'),
+        DeclareLaunchArgument('lidar_pose', default_value='',
+                              description='default 0.45 0 0.2 0 0 0, or from platform: lidar mounting in the root link frame: "x y z roll pitch yaw" '
+                                          '(x forward, z up; the default is the front edge of the stock footprint)'),
+        DeclareLaunchArgument('lidar_angle_min_deg', default_value='', description='default -135.0, or from platform: first ray, degrees'),
+        DeclareLaunchArgument('lidar_angle_max_deg', default_value='', description='default 135.0, or from platform: last ray, degrees'),
+        DeclareLaunchArgument('lidar_angle_increment_deg', default_value='', description='default 0.5, or from platform: ray spacing, degrees'),
+        DeclareLaunchArgument('lidar_range_min_m', default_value='', description='default 0.05, or from platform: lidar minimum range, m'),
+        DeclareLaunchArgument('lidar_range_max_m', default_value='', description='default 10.0, or from platform: lidar maximum range, m'),
+        DeclareLaunchArgument('lidar_rate_hz', default_value='', description='default 10.0, or from platform: lidar rate, Hz'),
+        DeclareLaunchArgument('lidar_noise_m', default_value='', description='default 0.0, or from platform: Gaussian range noise of the lidar, m'),
+        DeclareLaunchArgument('lidar_dropout', default_value='0.0',
+                              description='probability that a lidar return is lost (NaN), 0..1'),
+        DeclareLaunchArgument('lidar_seed', default_value='12345', description='seed of the lidar noise and dropout'),
+        DeclareLaunchArgument('imu', default_value='false',
+                              description='IMU derived from the base odometry twist on /imu in frame imu_link (needs '
+                                          'base_motion:=true); false starts nothing'),
+        DeclareLaunchArgument('imu_pose', default_value='0 0 0.1 0 0 0',
+                              description='imu_link in the root link frame: "x y z roll pitch yaw"'),
+        DeclareLaunchArgument('imu_gyro_noise', default_value='0.0', description='gyro white noise std per sample, rad/s'),
+        DeclareLaunchArgument('imu_gyro_bias', default_value='0.0',
+                              description='std of the constant gyro bias drawn per axis per run, rad/s'),
+        DeclareLaunchArgument('imu_accel_noise', default_value='0.0',
+                              description='accelerometer white noise std per sample, m/s^2'),
+        DeclareLaunchArgument('imu_accel_bias', default_value='0.0',
+                              description='std of the constant accelerometer bias drawn per axis per run, m/s^2'),
+        DeclareLaunchArgument('localisation', default_value='false',
+                              description='true: robot_localization EKF (base_localisation) -> /odometry/filtered and TF odom -> '
+                                          'base_footprint; needs base_motion:=true and odom_realism on'),
+        DeclareLaunchArgument('localisation_platform', default_value='omni', description='diff | omni | ackermann'),
+        DeclareLaunchArgument('localisation_scan_match', default_value='false',
+                              description='true: also fuse lidar scan matching (needs lidar:=true)'),
+        DeclareLaunchArgument('odom_realism', default_value='off',
+                              description='off|good|typical|poor: wheel-odometry noise from sim_realism (needs base_motion:=true); '
+                                          'the sim then publishes /odom_truth and the node /odom + TF (docs/sim_realism.md)'),
+        DeclareLaunchArgument('depth_realism', default_value='off',
+                              description='off|good|typical|poor: depth noise from sim_realism (needs depth_sensor:=true); '
+                                          '/depth_sensor/points is the noisy cloud, the clean one is /depth_sensor/points_truth'),
+        DeclareLaunchArgument('realism_seed', default_value='-1', description='sim_realism seed, -1 = random'),
+        DeclareLaunchArgument('realism_overrides', default_value='',
+                              description='"odom.<field>=<v> depth.<field>=<v>" on top of the sim_realism presets'),
         DeclareLaunchArgument('update_rate', default_value='100', description='control rate, Hz'),
         DeclareLaunchArgument('out_dir', default_value='', description='where to write the MJCF'),
         DeclareLaunchArgument('viewer', default_value='false',
                               description='open the MuJoCo viewer (needs a display and python mujoco)'),
         DeclareLaunchArgument('rviz', default_value='true',
                               description='open the same RViz window as the Gazebo sim (mp_rviz view.launch.py); on by default, skipped without a display, rviz:=false opts out'),
-        DeclareLaunchArgument('rviz_profile', default_value='mission_overview', description='mp_rviz profiles/<name>.rviz'),
+        DeclareLaunchArgument('rviz_profile', default_value='sim_overview', description='mp_rviz profiles/<name>.rviz'),
+        DeclareLaunchArgument('rviz_plan_file', default_value='', description='coverage_output.json the manager executes (plan columns)'),
+        DeclareLaunchArgument('rviz_wall_scene', default_value='', description='wall_scene.json for the wall display (default: scene)'),
         DeclareLaunchArgument('rviz_markers', default_value='true', description='also start mp_viz_markers.py'),
-        DeclareLaunchArgument('rviz_scene', default_value='false', description='also start mp_viz_scene.py'),
+        DeclareLaunchArgument('rviz_scene', default_value='true', description='also start mp_viz_scene.py (wall, plan columns, stands)'),
         OpaqueFunction(function=_setup),
     ])

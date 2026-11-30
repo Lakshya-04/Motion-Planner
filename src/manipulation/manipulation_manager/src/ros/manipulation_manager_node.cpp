@@ -39,6 +39,7 @@
 #include "geometry_msgs/msg/wrench_stamped.hpp"
 #include "coverage_task_msgs/action/execute_coverage.hpp"
 #include "coverage_task_msgs/srv/mission_command.hpp"
+#include "manipulation_manager/core/controller_names.hpp"
 #include "manipulation_manager/core/mission_verify.hpp"
 #include "stand_navigator_msgs/action/navigate_to_stand.hpp"
 #include "stand_navigator_msgs/action/wall_dock.hpp"
@@ -80,6 +81,7 @@
 #include "manipulation_manager/core/recovery_jog.hpp"
 #include "manipulation_manager/core/stand_check.hpp"
 #include "manipulation_manager/core/column_chain.hpp"
+#include "manipulation_manager/core/contact_connector.hpp"
 #include "manipulation_manager/core/serpentine.hpp"
 #include "manipulation_manager/core/stand_gate.hpp"
 #include "manipulation_manager/core/wall_dock_gate.hpp"
@@ -88,6 +90,7 @@
 #include "manipulation_manager/core/travel_pose.hpp"
 #include "manipulation_manager/core/wall_direction.hpp"
 #include "manipulation_manager/ros/coverage/coverage_output_json_source.hpp"
+#include "manipulation_manager/ros/coverage/ros_coverage_source.hpp"
 #include "manipulation_manager/ros/execution/jtac_execution_adapter.hpp"
 
 namespace manipulation_manager
@@ -208,6 +211,16 @@ public:
     if (!profile_warning.empty()) {
       RCLCPP_WARN(this->get_logger(), "%s", profile_warning.c_str());
     }
+    // The profile's per-joint movement cost (lift first). Empty when the profile has none: every consumer then keeps
+    // its own lift weight (dock_ik_lift_cost_weight, the planners' lift_cost_weight).
+    profile_joint_costs_ = profile.joint_costs;
+    if (!profile_joint_costs_.empty()) {
+      std::ostringstream costs;
+      for (size_t i = 0; i < profile_joint_costs_.size(); ++i) {
+        costs << (i ? ", " : "") << profile_joint_costs_[i];
+      }
+      RCLCPP_INFO(this->get_logger(), "joint_costs from profile %s: [%s]", profile.name.c_str(), costs.str().c_str());
+    }
     frame_id_ = this->declare_parameter<std::string>(
       "frame_id", profile.frameOr("world_base", "base_footprint"));
     planning_group_ = this->declare_parameter<std::string>("planning_group", "");
@@ -222,6 +235,19 @@ public:
     arm_base_frame_ = this->declare_parameter<std::string>("arm_base_frame", "arm_base_link");
     coverage_json_path_ = this->declare_parameter<std::string>(
       "coverage_json_path", "/tmp/wall_export/coverage_output.json");
+    // Where the plan comes from: "json" (default, the file above) or "ros" (the latest CoveragePlan on
+    // coverage_plan_topic, published latched by wall_coverage_service_node; docs/coverage_planner.md).
+    coverage_source_ = this->declare_parameter<std::string>("coverage_source", "json");
+    if (coverage_source_ != "json" && coverage_source_ != "ros") {
+      throw std::invalid_argument("coverage_source must be json or ros");
+    }
+    coverage_plan_topic_ = this->declare_parameter<std::string>(
+      "coverage_plan_topic", "/wall_coverage_service_node/coverage_plan");
+    coverage_plan_timeout_s_ = this->declare_parameter<double>("coverage_plan_timeout_s", 10.0);
+    if (coverage_source_ == "ros") {
+      plan_inbox_ = std::make_shared<CoveragePlanInbox>();
+      plan_sub_ = subscribeCoveragePlan(*this, coverage_plan_topic_, plan_inbox_);
+    }
     // base_link -> base_footprint fixed offset (see coverage_pass_demo_node.cpp's own frame_id
     // comment) -- coverage_output.json is authored in base_link.
     z_offset_ = this->declare_parameter<double>("z_offset_m", 0.31);
@@ -283,6 +309,8 @@ public:
       // Cost multiplier of the lift's delta in the continuity cost: 2.0 = lift motion twice as costly as arm motion, so
       // the choice prefers arm motion (and, with the reach preference, a lift that moves only as far as needed). 1.0 = off.
       dock_ik_sel_.lift_cost_weight = this->declare_parameter<double>("dock_ik_lift_cost_weight", 2.0);
+      // The profile's joint_costs, when it has them, replace the lift weight above (range-normalised, per joint).
+      dock_ik_sel_.joint_costs = profile_joint_costs_;
       dock_ik_sel_.reach_target_fraction = this->declare_parameter<double>("dock_ik_reach_fraction", 0.0);
       dock_ik_sel_.reach_m = this->declare_parameter<double>("dock_ik_reach_m", 0.0);
       dock_ik_sel_.lift_joint = static_cast<size_t>(std::max<int64_t>(0, this->declare_parameter<int>("dock_ik_lift_joint", 0)));
@@ -318,17 +346,24 @@ public:
     // gap (0 = plan straight to the dock pose). Planning to a pose a few cm from the wall fails or times out
     // when the tool mount clips the wall voxels on the way in; see docs/sim_mujoco.md.
     dock_approach_extra_m_ = this->declare_parameter<double>("dock_approach_extra_m", 0.0);
-    // Chained columns (default off): after a column's retract the tool stands at that column's dock pose. When the
+    // Chained columns (default on; false: every approach is a randomized OMPL plan): after a column's retract the tool stands at that column's dock pose. When the
     // next column of the same stand starts within chain_max_shift_m of it, the approach is first tried as one
     // straight Cartesian move (deterministic, short) instead of a randomized OMPL plan with a joint goal; a failed or
     // short chain move falls back to the normal approach, planned from where the tool really is.
-    chain_columns_ = this->declare_parameter<bool>("chain_columns", false);
+    chain_columns_ = this->declare_parameter<bool>("chain_columns", true);
     chain_max_shift_m_ = this->declare_parameter<double>("chain_max_shift_m", 0.4);
-    // Serpentine columns (default off): each column keeps the direction the coverage plan gave it (up, then down, ...)
+    // Serpentine columns (default on): each column keeps the direction the coverage plan gave it (up, then down, ...)
     // and the retract backs the tool off the wall at the END of the stroke, not at its start, so the next column starts
-    // where this one finished. Off: every column runs bottom to top and the retract returns to the column's start
+    // where this one finished. false: every column runs bottom to top and the retract returns to the column's start
     // (a full-length trip back down the wall after every stroke).
-    serpentine_columns_ = this->declare_parameter<bool>("serpentine_columns", false);
+    serpentine_columns_ = this->declare_parameter<bool>("serpentine_columns", true);
+    // Contact connectors (default on): between two adjacent strips of one stand the tool stays on the wall and slides
+    // to the start of the next strip (one short Cartesian move with the force loop still engaged) instead of
+    // retract + dock + approach. Needs serpentine_columns to be useful (the next strip must start where this one ends).
+    // Any refusal or failure falls back to the normal retract and approach; the result message counts both.
+    contact_connectors_ = this->declare_parameter<bool>("contact_connectors", true);
+    connector_cfg_.max_step_m = this->declare_parameter<double>("contact_connector_max_step_m", 0.15);
+    connector_cfg_.plane_tol_m = this->declare_parameter<double>("contact_connector_plane_tol_m", 0.02);
     if (serpentine_columns_ && !dock_at_stroke_start_) {
       RCLCPP_WARN(
         this->get_logger(), "serpentine_columns without dock_at_stroke_start: every column docks at its middle "
@@ -399,8 +434,14 @@ public:
     // The JTAC controller's node name: its action, parameters and force topic hang off it.
     controller_name_ = this->declare_parameter<std::string>(
       "controller_name", "combined_arm_lift_controller");
+    // Full-name overrides for the two interfaces; empty = relative to controller_name (the previous behaviour).
+    follow_action_name_ = manipulation_manager::resolveInterfaceName(
+      this->declare_parameter<std::string>("follow_action_name", ""), controller_name_,
+      "follow_joint_trajectory");
     force_pub_ = this->create_publisher<std_msgs::msg::Float64>(
-      "/" + controller_name_ + "/target_force_n", 10);
+      manipulation_manager::resolveInterfaceName(
+        this->declare_parameter<std::string>("target_force_topic", ""), controller_name_, "target_force_n"),
+      10);
 
     // Task interface (action `execute_coverage`, coverage_task_msgs). true (default): the old behaviour, run the
     // plan of the parameters once at start and exit. false: serve goals until shut down.
@@ -483,6 +524,7 @@ public:
     wall_dock_action_ = this->declare_parameter<std::string>("wall_dock_action", "wall_dock");
     wall_dock_standoff_m_ = this->declare_parameter<double>("wall_dock_standoff_m", 0.30);
     wall_dock_timeout_s_ = this->declare_parameter<double>("wall_dock_timeout_s", 0.0);
+    wall_dock_planned_standoff_ = this->declare_parameter<bool>("wall_dock_planned_standoff", false);
     wall_dock_cfg_.max_attempts = this->declare_parameter<int>("wall_dock_max_attempts", wall_dock_cfg_.max_attempts);
     wall_dock_cfg_.standoff_tol_m = this->declare_parameter<double>("wall_dock_standoff_tol_m", wall_dock_cfg_.standoff_tol_m);
     wall_dock_cfg_.yaw_tol_rad = this->declare_parameter<double>("wall_dock_yaw_tol_rad", wall_dock_cfg_.yaw_tol_rad);
@@ -638,7 +680,7 @@ public:
     }
     initColumnIkCheck();
     execution_adapter_ = std::make_shared<JtacExecutionAdapter>(
-      shared_from_this(), "/" + controller_name_ + "/follow_joint_trajectory");
+      shared_from_this(), follow_action_name_);
     // Opt-in: the tool actuation executor (tool_actuation_node) owns the valve during a spray stroke. The
     // manager then publishes the stroke's window and trajectory time to it and no longer opens the valve itself.
     std::shared_ptr<manipulation_manager::ExecutionPort> exec_port = execution_adapter_;
@@ -975,15 +1017,36 @@ private:
     }
     const auto restore = [&]() {contact_ = saved_contact;};
 
-    const std::string path = req.json_path.empty() ? coverage_json_path_ : req.json_path;
+    const bool from_ros = coverage_source_ == "ros";
+    const std::string path = from_ros ? coverage_plan_topic_ :
+      (req.json_path.empty() ? coverage_json_path_ : req.json_path);
+    std::string plan_identity_bytes;   // what the mission ledger hashes as the plan's identity
     std::vector<CoverageSegmentIntent> intents;
     try {
       // In a world frame the poses are loaded as they are and moved into frame_id column by column.
-      CoverageOutputJsonSource source(
-        path, world_frame_.empty() ? frame_id_ : world_frame_, z_offset_, coverage_z_step_,
-        coverage_z_min_, coverage_z_max_, coverage_eef_speed_, wall_dir_);
-      source.setFollowPlanDirection(serpentine_columns_);
-      intents = source.getCoveragePlan();
+      CoverageIntentOptions opt;
+      opt.z_offset = z_offset_;
+      opt.z_step_m = coverage_z_step_;
+      opt.z_min_m = coverage_z_min_;
+      opt.z_max_m = coverage_z_max_;
+      opt.target_eef_speed = coverage_eef_speed_;
+      opt.wall_dir = wall_dir_;
+      opt.follow_plan_direction = serpentine_columns_;
+      const std::string out_frame = world_frame_.empty() ? frame_id_ : world_frame_;
+      if (from_ros) {
+        // The node is only spun in bursts (no executor thread), so the wait spins it itself.
+        RosCoverageSource source(
+          plan_inbox_, [this]() {rclcpp::spin_some(shared_from_this());},
+          coverage_plan_timeout_s_, out_frame, opt);
+        intents = source.getCoveragePlan();
+        plan_identity_bytes = coveragePlanFingerprint(source.lastPlan());
+      } else {
+        CoverageOutputJsonSource source(
+          path, out_frame, z_offset_, coverage_z_step_, coverage_z_min_, coverage_z_max_,
+          coverage_eef_speed_, wall_dir_);
+        source.setFollowPlanDirection(serpentine_columns_);
+        intents = source.getCoveragePlan();
+      }
     } catch (const std::exception & e) {
       out.message = std::string("cannot load the coverage plan ") + path + ": " + e.what();
       restore();
@@ -1017,9 +1080,13 @@ private:
     mission_fsm_.reset();
     mission_fsm_.start();
     if (ledger_.persistent()) {
-      std::ifstream plan_in(path);
       std::stringstream plan_bytes;
-      plan_bytes << plan_in.rdbuf();
+      if (from_ros) {
+        plan_bytes << plan_identity_bytes;
+      } else {
+        std::ifstream plan_in(path);
+        plan_bytes << plan_in.rdbuf();
+      }
       if (!ledger_.load()) {
         RCLCPP_WARN(
           this->get_logger(), "mission ledger %s was corrupted, moved aside, starting empty",
@@ -1070,6 +1137,9 @@ private:
     }
 
     TaskStateMachine machine(nav_attempts_);
+    connector_log_ = ConnectorLog{};
+    connector_carry_ = false;
+    next_in_stand_ = nullptr;
     if (!req.multi_stand) {
       machine.startSingle();
       logColumnReach(sel);
@@ -1086,12 +1156,16 @@ private:
         all[i] = i;
       }
       last_good_state_ = readCurrentJointState(shared_from_this(), joint_name_candidates_);
-      for (const size_t i : orderColumns(all, sel)) {
+      const auto order = orderColumns(all, sel);
+      for (size_t k = 0; k < order.size(); ++k) {
+        const size_t i = order[k];
         if (stop()) {
           break;
         }
+        setNextInStand(k + 1 < order.size() ? &sel[order[k + 1]] : nullptr, k + 1 < order.size() ? ids[order[k + 1]] : 0);
         tracker_.columnFinished(0, ids[i], runColumnWithRetry(sel[i], ids[i]));
       }
+      setNextInStand(nullptr, 0);
       retryFailedColumns(sel, ids, nullptr);
       if (!stop()) {
         machine.singleFinished();
@@ -1111,6 +1185,9 @@ private:
       setValve(false);
       if (out.message.empty()) {
         out.message = tracker_.summary();
+        if (contact_connectors_ && !connector_log_.summary().empty()) {
+          out.message += "; " + connector_log_.summary();
+        }
       }
     }
     setState(out.canceled ? "canceled" : "done", -1);
@@ -1153,6 +1230,7 @@ private:
     for (const auto & c : sel) {
       sizes.push_back(c.poses.size());
     }
+    const StanceWall plan_wall = stanceWall(sel);
     const auto assignment = assignColumnsToStands(sizes, stand_targets);
     // Stands that run no column are not visited.
     std::vector<StanceStand> visit;
@@ -1209,7 +1287,7 @@ private:
             ok = gateStand(visit[s], msg, gate_abort);
           }
           if (ok && wall_dock_enabled_) {
-            ok = wallDockStand(s, msg, gate_abort);
+            ok = wallDockStand(s, plannedWallDockStandoff(visit[s], plan_wall), msg, gate_abort);
           }
         }
         if (stop()) {
@@ -1251,13 +1329,18 @@ private:
           // turn away from the stow pose)
           dock_branch_seed_.clear();
         }
-        for (const size_t c : orderColumns(visit_columns[s], sel)) {
+        const auto order = orderColumns(visit_columns[s], sel);
+        for (size_t k = 0; k < order.size(); ++k) {
+          const size_t c = order[k];
           if (stop()) {
             break;
           }
           arm_deployed_ = true;
+          setNextInStand(k + 1 < order.size() ? &sel[order[k + 1]] : nullptr, k + 1 < order.size() ? ids[order[k + 1]] : 0);
           tracker_.columnFinished(s, ids[c], runColumnWithRetry(sel[c], ids[c]));
         }
+        setNextInStand(nullptr, 0);
+        connector_carry_ = false;
         if (!stop()) {
           machine.standFinished();
         }
@@ -1519,15 +1602,16 @@ private:
   /// Wall dock step after an arrival (opt-in): sends WallDock goals, judges the measured wall gap and yaw error with
   /// the stand-check logic (core/wall_dock_gate.hpp) and keeps the outcome for the verify result. False with `message`
   /// when the arm must not move; `abort` = true when the stand is given up.
-  bool wallDockStand(size_t stand, std::string & message, bool & abort)
+  bool wallDockStand(size_t stand, double standoff_m, std::string & message, bool & abort)
   {
     struct Port final : WallDockPort
     {
-      explicit Port(ManipulationManagerNode & n) : node(n) {}
-      WallDockMeasured dock() override {return node.sendWallDock();}
+      Port(ManipulationManagerNode & n, double s) : node(n), standoff_m(s) {}
+      WallDockMeasured dock() override {return node.sendWallDock(standoff_m);}
       bool stopRequested() const override {return node.stop();}
       ManipulationManagerNode & node;
-    } port(*this);
+      double standoff_m;
+    } port{*this, standoff_m};
     const auto o = runWallDock(port, wall_dock_cfg_);
     verify_wall_dock_[stand] = o;
     if (o.ok) {
@@ -1544,8 +1628,17 @@ private:
     return o.ok;
   }
 
+  /// The standoff of the WallDock goal: the stand's planned one (arm base to the plan's wall) or the fixed parameter.
+  double plannedWallDockStandoff(const StanceStand & stand, const StanceWall & wall) const
+  {
+    if (!wall_dock_planned_standoff_) {
+      return wall_dock_standoff_m_;
+    }
+    return plannedStandoff(wall.wall_x, wall.wall_y, stand.x, stand.y, wall_dir_.d[0], wall_dir_.d[1]);
+  }
+
   /// One WallDock goal, waited for; `docked` only when the action succeeded.
-  WallDockMeasured sendWallDock()
+  WallDockMeasured sendWallDock(double standoff_m)
   {
     WallDockMeasured m;
     if (!wall_dock_client_->wait_for_action_server(std::chrono::seconds(5))) {
@@ -1553,7 +1646,7 @@ private:
       return m;
     }
     WallDock::Goal goal;
-    goal.standoff_m = wall_dock_standoff_m_;
+    goal.standoff_m = standoff_m;
     goal.timeout_s = wall_dock_timeout_s_;
     auto outcome = std::make_shared<rclcpp_action::ClientGoalHandle<WallDock>::WrappedResult>();
     auto done = std::make_shared<bool>(false);
@@ -1930,6 +2023,20 @@ private:
     if (!motion_planner::loadPlanningSelection(config_path, selection, error)) {
       RCLCPP_ERROR(this->get_logger(), "planning_config: %s", error.c_str());
       return false;
+    }
+
+    // The profile's joint_costs reach the free-space planners as the plugin param `joint_costs`, unless the planning
+    // config already sets one for that plugin.
+    if (!profile_joint_costs_.empty()) {
+      std::ostringstream costs;
+      for (size_t i = 0; i < profile_joint_costs_.size(); ++i) {
+        costs << (i ? "," : "") << profile_joint_costs_[i];
+      }
+      for (const auto * name : {&selection.free_space, &selection.free_space_fallback}) {
+        if (!name->empty()) {
+          selection.plugin_params[*name].emplace("joint_costs", costs.str());
+        }
+      }
     }
 
     plugin_registry_ = motion_planner::makePluginlibRegistry();
@@ -2673,13 +2780,28 @@ private:
     return true;
   }
 
+  /// The column that follows in the same stand (nullptr: none), for contact_connectors. Cleared after the stand.
+  void setNextInStand(const CoverageSegmentIntent * next, size_t id)
+  {
+    next_in_stand_ = contact_connectors_ ? next : nullptr;
+    next_in_stand_id_ = id;
+  }
+
   ColumnOutcome runColumn(const CoverageSegmentIntent & world_intent, size_t column)
   {
     setState("docking", static_cast<int>(column));
+    // The previous column of this stand slid onto this column's first stroke pose in contact (contact_connectors): the
+    // force loop is engaged and the tool is there, so the dock, the approach and the press are skipped.
+    const bool carried = connector_carry_ && connector_carry_column_ == column;
+    connector_carry_ = false;
     // The column as planned in world_frame, expressed in frame_id for where the base is now. The
     // wall direction is rotated with it (the base may have stopped at another yaw).
     CoverageSegmentIntent intent = world_intent;
     WallDirection wall_dir = wall_dir_;
+    std::optional<CoverageSegmentIntent> next_intent;
+    if (next_in_stand_ != nullptr && !next_in_stand_->poses.empty()) {
+      next_intent = *next_in_stand_;
+    }
     if (!world_frame_.empty()) {
       FrameTransform base_in_world;
       if (!lookup(world_frame_, frame_id_, base_in_world)) {
@@ -2689,6 +2811,7 @@ private:
       const auto world_in_base = base_in_world.inverse();
       intent = transformIntent(world_in_base, world_intent);
       wall_dir = world_in_base.apply(wall_dir_);
+      if (next_intent) {next_intent = transformIntent(world_in_base, *next_intent);}
       RCLCPP_INFO(
         this->get_logger(), "%s: base at (%.3f, %.3f) yaw %.3f in %s; column starts at (%.3f, %.3f, %.3f) in %s",
         intent.label.c_str(), base_in_world.t[0], base_in_world.t[1], base_in_world.yaw(),
@@ -2715,162 +2838,164 @@ private:
     standoff_pose.qz = rep.qz;
     standoff_pose.qw = rep.qw;
 
-    MotionSegmentSpec dock_seg;
-    dock_seg.label = intent.label + "_dock";
-    dock_seg.mode_hint = "fsp";
-    dock_seg.waypoint_indices = {0};
-    // MotionPlanner always tries Cartesian first for an fsp-hinted segment, keeping that
-    // result if it clears min_path_fraction (default 0.5) -- too low for a single free-space
-    // waypoint: a partial straight-line Cartesian attempt (observed live: 61.5%, truncated by
-    // the same base/lift self-collision this repo's own contact tuning already works around)
-    // leaves the arm short of the actual target, not usably "docked". Require near-full
-    // completion so anything but a clean, direct Cartesian path properly falls back to OMPL.
-    dock_seg.min_path_fraction = 0.99;
-    // OMPL's own sampling is randomized -- coverage_pass_demo_node.cpp's own retract already
-    // retries for exactly this reason (a genuine failure to find any path is worth one more
-    // attempt before giving up); dock deserves the same tolerance.
-    MotionExec dock_exec;
-    const core_types::Pose first_goal = dock_approach_extra_m_ > 0.0 ?
-      wall_dir.approachPose(standoff_pose, dock_approach_extra_m_) : standoff_pose;
-    const auto dock_round = [&]() {
-    // the first goal (the approach pose, or the dock pose without an approach) as a joint goal on the branch of
-    // the previous dock; every second attempt falls back to the pose goal the planner samples itself
-    std::vector<double> goal_q;
-    if (dock_ik_seeded_ || dock_ik_continuity_) {
-      goal_q = seededDockIk(first_goal);
-    }
-    bool pin_q = false;   // recovery_keeps_branch: after a short approach every attempt uses the joint goal
-    for (int attempt = 0; attempt < dock_attempts_ && !stop(); ++attempt) {
-      const bool use_q = !goal_q.empty() && (attempt % 2 == 0 || pin_q);
-      bool did_chain = false;
-      if (attempt == 0) {
-        const auto cd = decideChain(
-          chain_columns_, chain_ok, arm_stuck_, dock_approach_extra_m_ > 0.0,
-          {chain_last_standoff_.x, chain_last_standoff_.y, chain_last_standoff_.z},
-          {first_goal.x, first_goal.y, first_goal.z}, chain_max_shift_m_);
-        if (cd.chain) {
-          MotionSegmentSpec chain_seg = dock_seg;
-          chain_seg.label = intent.label + "_chain";
-          chain_seg.mode_hint = "cartesian";
-          const auto chain_exec = manager_.executeMotionSegments(
-            frame_id_, {chain_seg}, std::vector<core_types::Pose>{first_goal}, planning_group_);
-          double chain_err = 0.0;
-          if (chain_exec.success && (waitFor(0.5, false), tcpNear(first_goal, approach_tolerance_m_, chain_err))) {
-            RCLCPP_INFO(
-              this->get_logger(), "%s: chained from the previous column in one straight move (%.3f m)",
-              intent.label.c_str(), cd.shift_m);
-            did_chain = true;
-          } else {
-            RCLCPP_WARN(
-              this->get_logger(), "%s: chain move %s, using the normal approach", intent.label.c_str(),
-              chain_exec.success ? "ended short" : "failed");
+    if (!carried) {
+      MotionSegmentSpec dock_seg;
+      dock_seg.label = intent.label + "_dock";
+      dock_seg.mode_hint = "fsp";
+      dock_seg.waypoint_indices = {0};
+      // MotionPlanner always tries Cartesian first for an fsp-hinted segment, keeping that
+      // result if it clears min_path_fraction (default 0.5) -- too low for a single free-space
+      // waypoint: a partial straight-line Cartesian attempt (observed live: 61.5%, truncated by
+      // the same base/lift self-collision this repo's own contact tuning already works around)
+      // leaves the arm short of the actual target, not usably "docked". Require near-full
+      // completion so anything but a clean, direct Cartesian path properly falls back to OMPL.
+      dock_seg.min_path_fraction = 0.99;
+      // OMPL's own sampling is randomized -- coverage_pass_demo_node.cpp's own retract already
+      // retries for exactly this reason (a genuine failure to find any path is worth one more
+      // attempt before giving up); dock deserves the same tolerance.
+      MotionExec dock_exec;
+      const core_types::Pose first_goal = dock_approach_extra_m_ > 0.0 ?
+        wall_dir.approachPose(standoff_pose, dock_approach_extra_m_) : standoff_pose;
+      const auto dock_round = [&]() {
+      // the first goal (the approach pose, or the dock pose without an approach) as a joint goal on the branch of
+      // the previous dock; every second attempt falls back to the pose goal the planner samples itself
+      std::vector<double> goal_q;
+      if (dock_ik_seeded_ || dock_ik_continuity_) {
+        goal_q = seededDockIk(first_goal);
+      }
+      bool pin_q = false;   // recovery_keeps_branch: after a short approach every attempt uses the joint goal
+      for (int attempt = 0; attempt < dock_attempts_ && !stop(); ++attempt) {
+        const bool use_q = !goal_q.empty() && (attempt % 2 == 0 || pin_q);
+        bool did_chain = false;
+        if (attempt == 0) {
+          const auto cd = decideChain(
+            chain_columns_, chain_ok, arm_stuck_, dock_approach_extra_m_ > 0.0,
+            {chain_last_standoff_.x, chain_last_standoff_.y, chain_last_standoff_.z},
+            {first_goal.x, first_goal.y, first_goal.z}, chain_max_shift_m_);
+          if (cd.chain) {
+            MotionSegmentSpec chain_seg = dock_seg;
+            chain_seg.label = intent.label + "_chain";
+            chain_seg.mode_hint = "cartesian";
+            const auto chain_exec = manager_.executeMotionSegments(
+              frame_id_, {chain_seg}, std::vector<core_types::Pose>{first_goal}, planning_group_);
+            double chain_err = 0.0;
+            if (chain_exec.success && (waitFor(0.5, false), tcpNear(first_goal, approach_tolerance_m_, chain_err))) {
+              RCLCPP_INFO(
+                this->get_logger(), "%s: chained from the previous column in one straight move (%.3f m)",
+                intent.label.c_str(), cd.shift_m);
+              did_chain = true;
+            } else {
+              RCLCPP_WARN(
+                this->get_logger(), "%s: chain move %s, using the normal approach", intent.label.c_str(),
+                chain_exec.success ? "ended short" : "failed");
+            }
           }
         }
-      }
-      if (dock_approach_extra_m_ > 0.0 && !did_chain) {
-        MotionSegmentSpec approach_seg = dock_seg;
-        approach_seg.label = intent.label + "_approach";
-        if (use_q) {
-          approach_seg.target_joint_state = goal_q;
-        }
-        const auto approach_exec = manager_.executeMotionSegments(
-          frame_id_, {approach_seg}, use_q ? std::vector<core_types::Pose>{} :
-          std::vector<core_types::Pose>{first_goal},
-          planning_group_);
-        if (!approach_exec.success) {
-          RCLCPP_WARN(
-            this->get_logger(), "%s: approach attempt %d failed, retrying...", intent.label.c_str(),
-            attempt + 1);
-          continue;
-        }
-        // "completed" only says the trajectory ran: an arm that did not move (the first plan after a drive that
-        // is a no-op) or that rests on the wall's top edge half way stops short of the pose, and the dock from
-        // there starts a Cartesian path from the wrong place and ends on another branch. Check where the tool is.
-        if (verify_approach_) {
-          waitTcpSettled();
-          double err = 0.0;
-          if (!tcpNear(first_goal, approach_tolerance_m_, err)) {
+        if (dock_approach_extra_m_ > 0.0 && !did_chain) {
+          MotionSegmentSpec approach_seg = dock_seg;
+          approach_seg.label = intent.label + "_approach";
+          if (use_q) {
+            approach_seg.target_joint_state = goal_q;
+          }
+          const auto approach_exec = manager_.executeMotionSegments(
+            frame_id_, {approach_seg}, use_q ? std::vector<core_types::Pose>{} :
+            std::vector<core_types::Pose>{first_goal},
+            planning_group_);
+          if (!approach_exec.success) {
             RCLCPP_WARN(
-              this->get_logger(), "%s: approach attempt %d ended %.3f m from the approach pose, not docking from there",
-              intent.label.c_str(), attempt + 1, err);
-            logArmState("approach_short_" + intent.label);
-            if (!recoverArm("approach")) {
-              primeContinuityFromLiveState();
-            }
-            if (recovery_keeps_branch_) {
-              const auto g = recoveryGoalIk(first_goal);
-              if (!g.empty()) {
-                goal_q = g;
-                pin_q = true;
-              }
-            }
+              this->get_logger(), "%s: approach attempt %d failed, retrying...", intent.label.c_str(),
+              attempt + 1);
             continue;
           }
+          // "completed" only says the trajectory ran: an arm that did not move (the first plan after a drive that
+          // is a no-op) or that rests on the wall's top edge half way stops short of the pose, and the dock from
+          // there starts a Cartesian path from the wrong place and ends on another branch. Check where the tool is.
+          if (verify_approach_) {
+            waitTcpSettled();
+            double err = 0.0;
+            if (!tcpNear(first_goal, approach_tolerance_m_, err)) {
+              RCLCPP_WARN(
+                this->get_logger(), "%s: approach attempt %d ended %.3f m from the approach pose, not docking from there",
+                intent.label.c_str(), attempt + 1, err);
+              logArmState("approach_short_" + intent.label);
+              if (!recoverArm("approach")) {
+                primeContinuityFromLiveState();
+              }
+              if (recovery_keeps_branch_) {
+                const auto g = recoveryGoalIk(first_goal);
+                if (!g.empty()) {
+                  goal_q = g;
+                  pin_q = true;
+                }
+              }
+              continue;
+            }
+          }
         }
-      }
-      if (dock_approach_extra_m_ > 0.0 || !use_q) {
-        dock_exec = manager_.executeMotionSegments(
-          frame_id_, {dock_seg}, {standoff_pose}, planning_group_);
-      } else {
-        MotionSegmentSpec q_seg = dock_seg;
-        q_seg.target_joint_state = goal_q;
-        dock_exec = manager_.executeMotionSegments(frame_id_, {q_seg}, {}, planning_group_);
-      }
-      if (dock_exec.success) {
-        break;
-      }
-      RCLCPP_WARN(
-        this->get_logger(), "%s: dock attempt %d failed, retrying...", intent.label.c_str(),
-        attempt + 1);
-    }
-    };
-    dock_round();
-    // Every try failed: a start state the planners refuse (self-collision at the end of the last reach) is
-    // moved back toward the last good configuration once, then the tries are repeated.
-    if (!dock_exec.success && !stop() && recoverArm("dock")) {
-      dock_round();
-    }
-    if (!dock_exec.success) {
-      RCLCPP_WARN(
-        this->get_logger(), "%s: dock %s, skipping column", intent.label.c_str(),
-        stop() ? "stopped" : "failed");
-      column_reason_ = SkipReason::kDockFailed;
-      return ColumnOutcome::kFailed;
-    }
-
-    if (stop()) {
-      return ColumnOutcome::kFailed;
-    }
-    if (verify_dock_) {
-      waitTcpSettled(); // let the controller and TF settle after the last point, as verify_approach does
-      double pos_err = 0.0, ang_err = 0.0;
-      if (tcpPoseError(standoff_pose, pos_err, ang_err) &&
-        (pos_err > dock_tolerance_m_ || ang_err > dock_tolerance_rad_))
-      {
+        if (dock_approach_extra_m_ > 0.0 || !use_q) {
+          dock_exec = manager_.executeMotionSegments(
+            frame_id_, {dock_seg}, {standoff_pose}, planning_group_);
+        } else {
+          MotionSegmentSpec q_seg = dock_seg;
+          q_seg.target_joint_state = goal_q;
+          dock_exec = manager_.executeMotionSegments(frame_id_, {q_seg}, {}, planning_group_);
+        }
+        if (dock_exec.success) {
+          break;
+        }
         RCLCPP_WARN(
-          this->get_logger(),
-          "%s: docked %.3f m and %.1f deg off the standoff pose (limits %.3f m, %.1f deg), not pressing from there",
-          intent.label.c_str(), pos_err, ang_err * 180.0 / M_PI, dock_tolerance_m_,
-          dock_tolerance_rad_ * 180.0 / M_PI);
-        logArmState("dock_off_pose_" + intent.label);
+          this->get_logger(), "%s: dock attempt %d failed, retrying...", intent.label.c_str(),
+          attempt + 1);
+      }
+      };
+      dock_round();
+      // Every try failed: a start state the planners refuse (self-collision at the end of the last reach) is
+      // moved back toward the last good configuration once, then the tries are repeated.
+      if (!dock_exec.success && !stop() && recoverArm("dock")) {
+        dock_round();
+      }
+      if (!dock_exec.success) {
+        RCLCPP_WARN(
+          this->get_logger(), "%s: dock %s, skipping column", intent.label.c_str(),
+          stop() ? "stopped" : "failed");
         column_reason_ = SkipReason::kDockFailed;
         return ColumnOutcome::kFailed;
       }
+
+      if (stop()) {
+        return ColumnOutcome::kFailed;
+      }
+      if (verify_dock_) {
+        waitTcpSettled(); // let the controller and TF settle after the last point, as verify_approach does
+        double pos_err = 0.0, ang_err = 0.0;
+        if (tcpPoseError(standoff_pose, pos_err, ang_err) &&
+          (pos_err > dock_tolerance_m_ || ang_err > dock_tolerance_rad_))
+        {
+          RCLCPP_WARN(
+            this->get_logger(),
+            "%s: docked %.3f m and %.1f deg off the standoff pose (limits %.3f m, %.1f deg), not pressing from there",
+            intent.label.c_str(), pos_err, ang_err * 180.0 / M_PI, dock_tolerance_m_,
+            dock_tolerance_rad_ * 180.0 / M_PI);
+          logArmState("dock_off_pose_" + intent.label);
+          column_reason_ = SkipReason::kDockFailed;
+          return ColumnOutcome::kFailed;
+        }
+      }
+      markGoodState();
+      dock_branch_seed_ = last_good_state_;
+      logArmState("docked_" + intent.label);
     }
-    markGoodState();
-    dock_branch_seed_ = last_good_state_;
-    logArmState("docked_" + intent.label);
     if (!contact_) {
       return runSprayStroke(intent, wall_dir, standoff_pose);
     }
 
-    setAdmittanceEngaged(true);
+    if (!carried) {setAdmittanceEngaged(true);}
     {
       std_msgs::msg::Float64 msg;
       msg.data = target_force_n_;
       force_pub_->publish(msg);
     }
-    if (!waitFor(0.5)) {
+    if (!carried && !waitFor(0.5)) {
       return ColumnOutcome::kFailed;   // canceled: the task's cleanup unloads and disengages
     }
     tracking_peak_ = true;
@@ -2908,7 +3033,7 @@ private:
     // Press first, then stroke: the admittance needs a couple of seconds at rest to settle on the
     // target force; stroking straight out of the approach drags the first-contact creep (about
     // 13 N) along the wall.
-    if (press_settle_s_ > 0.0 && !contact_waypoints.empty()) {
+    if (!carried && press_settle_s_ > 0.0 && !contact_waypoints.empty()) {
       MotionSegmentSpec press_seg = contact_seg;
       press_seg.label = intent.label + "_press";
       press_seg.waypoint_indices = {0};
@@ -2934,6 +3059,54 @@ private:
     tracking_peak_ = false;
     if (stop()) {
       return ColumnOutcome::kFailed;
+    }
+    // Contact connector: slide to the start of the next strip with the force loop engaged, no unload, retract or dock.
+    if (contact_connectors_ && next_intent && !contact_waypoints.empty()) {
+      const core_types::Pose next_start = wall_dir.shifted(
+        next_intent->poses.front(), columnSteps(true, contact_y_overshoot_, 0.0).stroke_shift_m);
+      const bool complete = contact_exec.success && contact_exec.waypoints_completed == intent.poses.size();
+      const auto dec = decideContactConnector(
+        true, true, complete, !arm_stuck_, contact_waypoints.back(), next_start, wall_dir, connector_cfg_);
+      std::string why = dec.reason;
+      bool slid = false;
+      if (dec.eligible) {
+        const auto saved_reason = column_reason_;
+        const bool ik_ok = columnIkAllows(*next_intent, wall_dir);   // the IK chain of the next strip
+        column_reason_ = saved_reason;
+        if (!ik_ok) {
+          why = "no continuous IK chain on the next strip";
+        } else {
+          const auto target = connectorTarget(contact_waypoints.back(), next_start, wall_dir);
+          MotionSegmentSpec conn = contact_seg;
+          conn.label = intent.label + "_connector";
+          conn.waypoint_indices = {0};
+          conn.min_path_fraction = 0.99;   // all of the slide or none of it
+          setState("connecting");
+          const auto conn_exec = manager_.executeMotionSegments(frame_id_, {conn}, {target}, planning_group_);
+          double err = 0.0;
+          if (!conn_exec.success) {
+            why = "connector move failed";
+          } else if (!tcpNear(target, approach_tolerance_m_, err)) {
+            why = "connector ended " + std::to_string(err) + " m short";
+          } else {
+            slid = true;
+          }
+        }
+      }
+      if (slid) {
+        connector_log_.used();
+        RCLCPP_INFO(
+          this->get_logger(), "%s: slid %.3f m along the wall to the next strip in contact", intent.label.c_str(),
+          dec.step_m);
+        connector_carry_ = true;
+        connector_carry_column_ = next_in_stand_id_;
+        chain_valid_ = false;
+        return ColumnOutcome::kDone;
+      }
+      connector_log_.fellBack(why);
+      RCLCPP_WARN(
+        this->get_logger(), "%s: no contact connector (%s), retracting and approaching as usual", intent.label.c_str(),
+        why.c_str());
     }
     // Back the reference off the wall while the admittance is still engaged: switching it off with the
     // reference 1.5 mm inside the wall snaps the arm onto that reference (27-31 N spikes at every
@@ -3174,6 +3347,7 @@ private:
   std::string wall_dock_action_{"wall_dock"};
   double wall_dock_standoff_m_{0.30};
   double wall_dock_timeout_s_{0.0};
+  bool wall_dock_planned_standoff_{false};
   WallDockConfig wall_dock_cfg_;
   std::map<size_t, WallDockOutcome> verify_wall_dock_;   // stand -> last wall dock outcome of the run
   rclcpp_action::Client<WallDock>::SharedPtr wall_dock_client_;
@@ -3271,6 +3445,11 @@ private:
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   std::string planning_group_;
   std::string coverage_json_path_;
+  std::string coverage_source_{"json"};
+  std::string coverage_plan_topic_;
+  double coverage_plan_timeout_s_{10.0};
+  std::shared_ptr<CoveragePlanInbox> plan_inbox_;
+  rclcpp::Subscription<coverage_planner_msgs::msg::CoveragePlan>::SharedPtr plan_sub_;
   double z_offset_{0.0};
   WallDirection wall_dir_;
   bool dock_at_stroke_start_{false};
@@ -3282,6 +3461,7 @@ private:
   int dock_attempts_{3};
   bool dock_ik_seeded_{true};
   bool dock_ik_continuity_{false};
+  std::vector<double> profile_joint_costs_;   ///< the profile's `joint_costs`; empty = none given
   DockIkSelectorParams dock_ik_sel_;
   bool recovery_keeps_branch_{false};
   bool verify_approach_{true};
@@ -3295,9 +3475,16 @@ private:
   std::vector<double> dock_branch_seed_;   ///< the last docked configuration: the IK seed of the next dock
   double travel_lift_margin_{0.01};
   double dock_approach_extra_m_{0.0};
-  bool chain_columns_{false};
+  bool chain_columns_{true};
   double chain_max_shift_m_{0.4};
-  bool serpentine_columns_{false};
+  bool serpentine_columns_{true};
+  bool contact_connectors_{true};
+  ConnectorConfig connector_cfg_;
+  ConnectorLog connector_log_;
+  const CoverageSegmentIntent * next_in_stand_{nullptr};   ///< the next column of the stand being run, if any
+  size_t next_in_stand_id_{0};
+  bool connector_carry_{false};            ///< the tool slid onto the start of connector_carry_column_ and is in contact
+  size_t connector_carry_column_{0};
   bool chain_valid_{false};                 ///< the tool is at chain_last_standoff_ after a finished column of this stand
   core_types::Pose chain_last_standoff_;
   std::string base_check_mode_{"off"};
@@ -3317,6 +3504,7 @@ private:
   double max_wall_penetration_{0.0};
   double target_force_n_{0.0};
   std::string controller_name_{"combined_arm_lift_controller"};
+  std::string follow_action_name_;
   double press_settle_s_{2.0};
   double unload_m_{0.02};
   double unload_release_force_n_{2.0};

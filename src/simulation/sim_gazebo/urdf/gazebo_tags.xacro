@@ -24,18 +24,50 @@
      Gaussian range noise) that publishes gz PointCloud2 on /depth_sensor/points; the launch file adds the Sensors
      system to the world. Off by default.
 
+     gz_lidar:=true (launch arg lidar:=true) adds the link lidar_link on base_footprint (gz_lidar_xyz / gz_lidar_rpy,
+     x forward) with a gz-sim gpu_lidar (gz_lidar_samples rays from gz_lidar_min_angle to gz_lidar_max_angle, range
+     gz_lidar_min to gz_lidar_max, gz_lidar_rate Hz, optional Gaussian range noise) that publishes gz LaserScan on /scan;
+     gz_lidar_frame renames the link and the scan frame (gz_depth_frame: the same for the depth sensor);
+     the launch file adds the Sensors system to the world and bridges it to sensor_msgs/LaserScan. Off by default.
+
      gz_rgb_camera:=true (launch arg rgb_camera:=true) adds the link rgb_camera_link on base_footprint (gz_rgb_xyz /
      gz_rgb_rpy, x forward) with a gz-sim colour camera (gz_rgb_width x gz_rgb_height, 60 degrees, 0.05 to 20 m,
      gz_rgb_rate Hz) that publishes gz Image on /rgb_camera/image; the launch file adds the Sensors system to the
      world and bridges it to sensor_msgs/Image. For stills of a run (capture_still.py); not part of the control loop.
-     Off by default. -->
+     Off by default.
+
+     gz_imu:=true (launch arg imu:=true) adds the link imu_link on base_footprint (gz_imu_xyz / gz_imu_rpy) with a gz-sim
+     imu sensor (gz_imu_rate Hz) that publishes gz IMU on /imu; the launch file adds the Imu system to the world and bridges
+     it to sensor_msgs/Imu. Noise is off: gz_imu_gyro_noise / gz_imu_accel_noise are the white std per sample (rad/s, m/s^2),
+     gz_imu_gyro_bias / gz_imu_accel_bias the std of a constant per-axis offset drawn once at start. Off by default. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="gz_base_motion" default="false"/>
+  <xacro:arg name="gz_extra_params" default=""/>
   <xacro:arg name="gz_depth_sensor" default="false"/>
   <xacro:arg name="gz_depth_xyz" default="0.1 0 1.15"/>
   <xacro:arg name="gz_depth_rpy" default="0 0 0"/>
   <xacro:arg name="gz_depth_noise" default="0.0"/>
   <xacro:arg name="gz_depth_rate" default="5.0"/>
+  <xacro:arg name="gz_depth_frame" default="depth_sensor_link"/>
+  <xacro:arg name="gz_lidar" default="false"/>
+  <xacro:arg name="gz_lidar_xyz" default="0.45 0 0.2"/>
+  <xacro:arg name="gz_lidar_rpy" default="0 0 0"/>
+  <xacro:arg name="gz_lidar_samples" default="541"/>
+  <xacro:arg name="gz_lidar_min_angle" default="-2.35619449"/>
+  <xacro:arg name="gz_lidar_max_angle" default="2.35619449"/>
+  <xacro:arg name="gz_lidar_min" default="0.05"/>
+  <xacro:arg name="gz_lidar_max" default="10.0"/>
+  <xacro:arg name="gz_lidar_rate" default="10.0"/>
+  <xacro:arg name="gz_lidar_noise" default="0.0"/>
+  <xacro:arg name="gz_lidar_frame" default="lidar_link"/>
+  <xacro:arg name="gz_imu" default="false"/>
+  <xacro:arg name="gz_imu_xyz" default="0 0 0.1"/>
+  <xacro:arg name="gz_imu_rpy" default="0 0 0"/>
+  <xacro:arg name="gz_imu_rate" default="100.0"/>
+  <xacro:arg name="gz_imu_gyro_noise" default="0.0"/>
+  <xacro:arg name="gz_imu_gyro_bias" default="0.0"/>
+  <xacro:arg name="gz_imu_accel_noise" default="0.0"/>
+  <xacro:arg name="gz_imu_accel_bias" default="0.0"/>
   <xacro:arg name="gz_rgb_camera" default="false"/>
   <xacro:arg name="gz_rgb_xyz" default="0.0 -2.4 1.6"/>
   <xacro:arg name="gz_rgb_rpy" default="0 0.11 1.38"/>
@@ -92,23 +124,24 @@
     <gazebo>
       <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
         <parameters>$(find sim_gazebo)/config/controllers.yaml</parameters>
+        <xacro:if value="${'$(arg gz_extra_params)' != ''}"><parameters>$(arg gz_extra_params)</parameters></xacro:if>
       </plugin>
     </gazebo>
 
     <xacro:if value="${'$(arg gz_depth_sensor)' == 'true'}">
-      <link name="depth_sensor_link"/>
+      <link name="$(arg gz_depth_frame)"/>
       <joint name="depth_sensor_joint" type="fixed">
         <parent link="base_footprint"/>
-        <child link="depth_sensor_link"/>
+        <child link="$(arg gz_depth_frame)"/>
         <origin xyz="$(arg gz_depth_xyz)" rpy="$(arg gz_depth_rpy)"/>
       </joint>
-      <gazebo reference="depth_sensor_link">
+      <gazebo reference="$(arg gz_depth_frame)">
         <sensor name="depth_sensor" type="depth_camera">
           <always_on>true</always_on>
           <update_rate>$(arg gz_depth_rate)</update_rate>
           <visualize>false</visualize>
           <topic>/depth_sensor</topic>
-          <gz_frame_id>depth_sensor_link</gz_frame_id>
+          <gz_frame_id>$(arg gz_depth_frame)</gz_frame_id>
           <camera>
             <horizontal_fov>1.0472</horizontal_fov>
             <image><width>96</width><height>64</height></image>
@@ -120,6 +153,74 @@
               <stddev>$(arg gz_depth_noise)</stddev>
             </noise>
           </camera>
+        </sensor>
+      </gazebo>
+    </xacro:if>
+
+    <xacro:if value="${'$(arg gz_lidar)' == 'true'}">
+      <link name="$(arg gz_lidar_frame)"/>
+      <joint name="lidar_joint" type="fixed">
+        <parent link="base_footprint"/>
+        <child link="$(arg gz_lidar_frame)"/>
+        <origin xyz="$(arg gz_lidar_xyz)" rpy="$(arg gz_lidar_rpy)"/>
+      </joint>
+      <gazebo reference="$(arg gz_lidar_frame)">
+        <sensor name="lidar" type="gpu_lidar">
+          <always_on>true</always_on>
+          <update_rate>$(arg gz_lidar_rate)</update_rate>
+          <visualize>false</visualize>
+          <topic>/scan</topic>
+          <gz_frame_id>$(arg gz_lidar_frame)</gz_frame_id>
+          <lidar>
+            <scan>
+              <horizontal>
+                <samples>$(arg gz_lidar_samples)</samples>
+                <resolution>1</resolution>
+                <min_angle>$(arg gz_lidar_min_angle)</min_angle>
+                <max_angle>$(arg gz_lidar_max_angle)</max_angle>
+              </horizontal>
+            </scan>
+            <range>
+              <min>$(arg gz_lidar_min)</min>
+              <max>$(arg gz_lidar_max)</max>
+              <resolution>0.01</resolution>
+            </range>
+            <noise>
+              <type>gaussian</type>
+              <mean>0.0</mean>
+              <stddev>$(arg gz_lidar_noise)</stddev>
+            </noise>
+          </lidar>
+        </sensor>
+      </gazebo>
+    </xacro:if>
+
+    <xacro:if value="${'$(arg gz_imu)' == 'true'}">
+      <link name="imu_link"/>
+      <joint name="imu_joint" type="fixed">
+        <parent link="base_footprint"/>
+        <child link="imu_link"/>
+        <origin xyz="$(arg gz_imu_xyz)" rpy="$(arg gz_imu_rpy)"/>
+      </joint>
+      <gazebo reference="imu_link">
+        <sensor name="imu" type="imu">
+          <always_on>true</always_on>
+          <update_rate>$(arg gz_imu_rate)</update_rate>
+          <visualize>false</visualize>
+          <topic>/imu</topic>
+          <gz_frame_id>imu_link</gz_frame_id>
+          <imu>
+            <angular_velocity>
+              <x><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gz_imu_gyro_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gz_imu_gyro_bias)</bias_stddev></noise></x>
+              <y><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gz_imu_gyro_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gz_imu_gyro_bias)</bias_stddev></noise></y>
+              <z><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gz_imu_gyro_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gz_imu_gyro_bias)</bias_stddev></noise></z>
+            </angular_velocity>
+            <linear_acceleration>
+              <x><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gz_imu_accel_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gz_imu_accel_bias)</bias_stddev></noise></x>
+              <y><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gz_imu_accel_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gz_imu_accel_bias)</bias_stddev></noise></y>
+              <z><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gz_imu_accel_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gz_imu_accel_bias)</bias_stddev></noise></z>
+            </linear_acceleration>
+          </imu>
         </sensor>
       </gazebo>
     </xacro:if>
