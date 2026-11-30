@@ -139,6 +139,10 @@ controller_interface::CallbackReturn JtacController::on_init()
   if (!get_node()->has_parameter("max_integration_period_s")) {
     get_node()->declare_parameter("max_integration_period_s", kDefaultMaxIntegrationPeriodS);
   }
+  if (!get_node()->has_parameter("reset_to_measured_on_runaway")) {
+    get_node()->declare_parameter("reset_to_measured_on_runaway", false);
+  }
+  reset_to_measured_on_runaway_ = get_node()->get_parameter("reset_to_measured_on_runaway").as_bool();
   max_integration_period_s_ = get_node()->get_parameter("max_integration_period_s").as_double();
   enable_redundancy_weighting_ = get_node()->get_parameter("enable_redundancy_weighting").as_bool();
   redundancy_weights_ = get_node()->get_parameter("redundancy_weights").as_double_array();
@@ -164,7 +168,7 @@ controller_interface::CallbackReturn JtacController::on_init()
 controller_interface::CallbackReturn JtacController::on_configure(
   const rclcpp_lifecycle::State &)
 {
-  admittance_rule_ = std::make_unique<admittance_controller::AdmittanceRule>(param_listener_);
+  admittance_rule_ = std::make_unique<SeedableAdmittanceRule>(param_listener_);
   if (admittance_rule_->configure(get_node(), num_joints_, get_robot_description()) !=
     controller_interface::return_type::OK)
   {
@@ -557,6 +561,18 @@ void JtacController::clampCartesianOffset()
       "resetting the compliance integrator and holding at the reference this cycle.",
       offset_norm, kRunawayMultiplier, max_offset_m);
     admittance_rule_->reset(num_joints_);
+    if (reset_to_measured_on_runaway_) {
+      // Restart at the measured pose, not the reference: a reference past the wall would snap the tool into it.
+      const auto offset = measuredContactOffset(state_current_.positions, state_reference_.positions);
+      admittance_rule_->seedOffset(offset);
+      weighted_joint_pos_offset_ = offset;
+      std::fill(weighted_joint_vel_offset_.begin(), weighted_joint_vel_offset_.end(), 0.0);
+      for (size_t i = 0; i < num_joints_; ++i) {
+        state_desired_.positions[i] = state_reference_.positions[i] + offset[i];
+      }
+      state_desired_.velocities = state_reference_.velocities;
+      return;
+    }
     state_desired_.positions = state_reference_.positions;
     state_desired_.velocities = state_reference_.velocities;
     return;
