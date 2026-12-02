@@ -12,7 +12,7 @@ Taken from the code:
   * biased wrench: F = target - F_contact (jtac_controller.cpp adds target_force to the F/T reading)
   * step cap: cappedIntegrationPeriod (integration_period.hpp); the plant still advances by the REAL period
   * clamp / runaway reset: clampCartesianOffset (offset > 5 x max_offset_m resets the integrator)
-From the log (/home/hmm/mp-infra/cp/night-serp-noconn_out/sim_launch.log, 226 'Overrun detected' lines over 1596 s):
+From the log (sim_launch.log of the 1 cm/s serpentine run `night-serp-noconn`, 226 'Overrun detected' lines over 1596 s):
   loop time ms min/median/p90/max 10.0 / 13.6 / 21.0 / 36.2, 13 above 24 ms (24.6 to 36.2), gaps between events
   median 1.2 s. Wall stiffness 20 kN/m: the MuJoCo contact (docs/ROADMAP.md: 10 N at 0.5 mm).
 Usage: python3 tools/jtac_admittance_model.py [--seeds N] [--json]
