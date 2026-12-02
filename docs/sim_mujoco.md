@@ -84,6 +84,30 @@ controller config uses). `controller:=jtc` is a `JointTrajectoryController` (pos
 `jtac_controller.yaml`, overriding the joint names, the kinematics chain (`frames.base` to
 `frames.tcp`), the F/T sensor name and frames from the profile. Joint names always come from the profile.
 
+### Opt-in: `arm_controller:=cartesian_tracking`
+
+Starts `cartesian_tracking_controller` (`src/control/cartesian_tracking_controller`) instead of the trajectory controller. Default off: with
+`arm_controller` empty (the default) `controller:=` decides exactly as before. The controller is spawned under its own
+name `cartesian_tracking_controller`, from its own `config/cartesian_tracking_controller.yaml` with `joints` (profile
+order, lift first), `kinematics.base` (`frames.base`), `kinematics.tip` (`frames.flange`, not the contact point) and
+`tool.xyz` / `tool.rpy` (the flange to tcp offset, the profile's `tcp_xyz` / `tcp_rpy`) replaced from the profile
+(the generator helper `cartesian_tracking_overrides`). It claims the velocity command interface and takes a contact pose on
+`/cartesian_tracking_controller/reference_pose`; it has no `FollowJointTrajectory` action and no force input.
+
+```bash
+ros2 launch sim_mujoco sim_mujoco.launch.py arm_controller:=cartesian_tracking
+MULTI_STAND_ARM_CONTROLLER=cartesian_tracking bash $(ros2 pkg prefix sim_mujoco)/lib/sim_mujoco/run_multi_stand_pass.sh   # one stroke: MULTI_STAND_SPEED=0.01 and the usual MULTI_STAND_* knobs
+```
+
+`MULTI_STAND_ARM_CONTROLLER=cartesian_tracking` adds `arm_controller:=cartesian_tracking` to the sim launch and writes
+`controller_name: cartesian_tracking_controller` and `follow_action_name: <MULTI_STAND_FOLLOW_ACTION>` (default
+`/cartesian_tracking_controller/follow_joint_trajectory`) into the manager's parameters. Limits, stated plainly: that
+action server does not exist (nothing turns a MoveIt trajectory into `reference_pose` yet), and the manager's
+admittance parameter calls and force-setpoint topic have no counterpart in this controller, so the manager cannot execute a
+stroke through it. What is wired and unit-checked on the host: the launch argument, the controller config, the spawn and the
+manager names. Not run in a simulator (nothing here, not the controller either); whether the velocity interface is
+accepted by the MuJoCo plugin (position and velocity commands are exported) is untested. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
+
 What `controller:=jtac` compensates. The plugin's `ft_sensor` is the raw wrench at `tool_mount_link` in
 the sensor axes, with the tool weight. The launch therefore sets the sensor frame and the gravity
 compensation frame to `tool_mount_link` (the control frame stays the TCP) and fills JTAC's

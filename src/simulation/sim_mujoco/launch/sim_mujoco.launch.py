@@ -11,6 +11,9 @@ MuJoCo plugin), robot_state_publisher, joint_state_broadcaster and one trajector
     ros2 launch sim_mujoco sim_mujoco.launch.py viewer:=true          # optional, needs a display
     ros2 launch sim_mujoco sim_mujoco.launch.py controller:=jtac conditioner:=true   # contact path
 
+arm_controller:=cartesian_tracking  starts cartesian_tracking_controller (spawned under its own name) instead of
+                 the trajectory controller, from its own yaml with joints, chain (base -> flange) and the
+                 flange -> tcp offset taken from the profile; default off (arm_controller empty).
 controller:=jtc  joint_trajectory_controller (position command; default)
 controller:=jtac compliant_trajectory_controller/JtacController from the repo's own
                  jtac_controller.yaml, with the joint names, kinematics chain, F/T sensor name and
@@ -75,10 +78,11 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 from mobile_manipulator_description.sensor_suite import DEPTH_ARGS, LIDAR_ARGS, resolve_sensor_args
 from sim_mujoco.sim_noise import parse_sim_noise
-from sim_mujoco.generate import (command_joints, generate, jtac_overrides, load_profile, render_urdf,
+from sim_mujoco.generate import (cartesian_tracking_overrides, command_joints, generate, jtac_overrides, load_profile, render_urdf,
                                  tool_payload)
 
 CONTROLLER_NAME = 'combined_arm_lift_controller'
+CT_CONTROLLER_NAME = 'cartesian_tracking_controller'
 FT_SENSOR = 'ft_sensor'
 FT_SENSOR_CONDITIONED = 'ft_sensor_tcp'
 
@@ -113,6 +117,22 @@ def _jtac_params(joints, update_rate, robot_description, profile, ft_sensor=FT_S
         frames = dict(frames, tool_mount=frames.get('tcp', 'tcp_link'))
         mass, cog = 0.0, (0.0, 0.0, 0.0)
     return jtac_overrides(base, joints, robot_description, frames, ft_sensor, mass, cog)
+
+
+def _cartesian_tracking_params(joints, update_rate, profile):
+    """cartesian_tracking_controller's own yaml with this robot's joints, chain and tool offset (opt-in)."""
+    cfg = yaml.safe_load(open(os.path.join(
+        get_package_share_directory('cartesian_tracking_controller'), 'config',
+        'cartesian_tracking_controller.yaml')))
+    cartesian_tracking_overrides(cfg, joints, profile.get('frames', {}), profile['robot'].get('xacro_args', {}))
+    return {
+        'controller_manager': {'ros__parameters': {
+            'update_rate': update_rate,
+            CT_CONTROLLER_NAME: {'type': 'cartesian_tracking_controller/CartesianTrackingController'},
+            'joint_state_broadcaster': {'type': 'joint_state_broadcaster/JointStateBroadcaster'},
+        }},
+        **cfg,
+    }
 
 
 def _setup(context, *args, **kwargs):
@@ -178,17 +198,24 @@ def _setup(context, *args, **kwargs):
     robot_description = {'robot_description': ParameterValue(description, value_type=str)}
 
     update_rate = int(arg('update_rate'))
-    jtac = arg('controller') == 'jtac'
+    # arm_controller:=cartesian_tracking is the opt-in alternative; empty keeps `controller` (jtc | jtac) as before
+    arm_controller = arg('arm_controller') or arg('controller')
+    if arm_controller not in ('jtc', 'jtac', 'cartesian_tracking'):
+        raise ValueError('arm_controller must be jtac or cartesian_tracking (or empty to use controller:=jtc|jtac)')
+    cartesian = arm_controller == 'cartesian_tracking'
+    ctl_name = CT_CONTROLLER_NAME if cartesian else CONTROLLER_NAME
+    jtac = arm_controller == 'jtac'
     conditioner = arg('conditioner') == 'true'
     params = (_jtac_params(joints, update_rate, description, profile,
                            FT_SENSOR_CONDITIONED if conditioner else FT_SENSOR,
                            conditioned=conditioner) if jtac
+              else _cartesian_tracking_params(joints, update_rate, profile) if cartesian
               else _jtc_params(joints, update_rate))
     fd, params_file = tempfile.mkstemp(prefix='sim_mujoco_controllers_', suffix='.yaml')
     with os.fdopen(fd, 'w') as f:
         yaml.safe_dump(params, f)
     # robot_description must also be a parameter of the JTAC node itself, see jtac_controller.yaml
-    controller_args = ['--param-file', params_file] if jtac else []
+    controller_args = ['--param-file', params_file] if (jtac or cartesian) else []
 
     depth_real = arg('depth_realism') != 'off' and depth is not None
     control_node = Node(package='controller_manager', executable='ros2_control_node',
@@ -200,7 +227,7 @@ def _setup(context, *args, **kwargs):
                arguments=['joint_state_broadcaster', '--controller-manager', '/controller_manager'],
                output='screen')
     controller = Node(package='controller_manager', executable='spawner',
-                      arguments=[CONTROLLER_NAME, '--controller-manager', '/controller_manager',
+                      arguments=[ctl_name, '--controller-manager', '/controller_manager',
                                  *controller_args],
                       output='screen')
     viewer = Node(package='sim_mujoco', executable='viewer.py',
@@ -313,6 +340,10 @@ def generate_launch_description():
         DeclareLaunchArgument('scene_offset', default_value='0 0 0 0',
                               description='scene pose in the robot base frame: "x y z yaw"'),
         DeclareLaunchArgument('controller', default_value='jtc', description='jtc or jtac'),
+        DeclareLaunchArgument('arm_controller', default_value='',
+                              description='empty = controller:= decides (unchanged). jtac = controller:=jtac. '
+                                          'cartesian_tracking = cartesian_tracking_controller (velocity commands, '
+                                          'reference_pose topic, no follow_joint_trajectory action), opt-in'),
         DeclareLaunchArgument('conditioner', default_value='false',
                               description='start ft_conditioner; with controller:=jtac JTAC then reads '
                                           'the conditioned wrench (sensor ft_sensor_tcp)'),

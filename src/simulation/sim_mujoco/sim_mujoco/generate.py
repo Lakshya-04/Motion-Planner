@@ -94,6 +94,21 @@ def jtac_overrides(base, joints, robot_description, frames, ft_name, mass, cog, 
     return base
 
 
+def cartesian_tracking_overrides(base, joints, frames, xacro_args):
+    """Apply this robot to cartesian_tracking_controller's own yaml (dict, edited in place and returned).
+
+    The tracker's kinematics tip is the flange (`frames.flange`), not the contact point; the flange -> tcp
+    offset is the description's `tcp_xyz` / `tcp_rpy` xacro argument, passed as `tool.xyz` / `tool.rpy`.
+    """
+    p = base['cartesian_tracking_controller']['ros__parameters']
+    p['joints'] = list(joints)
+    p['kinematics']['base'] = frames.get('base', 'base_link')
+    p['kinematics']['tip'] = frames.get('flange', 'arm_flange_link')
+    p['tool']['xyz'] = [float(v) for v in str(xacro_args.get('tcp_xyz', '0 0 0')).split()]
+    p['tool']['rpy'] = [float(v) for v in str(xacro_args.get('tcp_rpy', '0 0 0')).split()]
+    return base
+
+
 def base_motion_options(profile_data):
     """`base_motion` generator option from the profile's `base` block (skid steers like a diff drive)."""
     b = profile_data.get('base', {})

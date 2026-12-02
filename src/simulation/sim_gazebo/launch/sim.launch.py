@@ -3,6 +3,7 @@
   ros2 launch sim_gazebo sim.launch.py                                   # headless, joint_trajectory_controller
   ros2 launch sim_gazebo sim.launch.py gui:=true                         # gz GUI (needs a display)
   ros2 launch sim_gazebo sim.launch.py controller:=jtac                  # compliant JTAC controller
+  ros2 launch sim_gazebo sim.launch.py arm_controller:=cartesian_tracking  # opt-in cartesian_tracking_controller
   ros2 launch sim_gazebo sim.launch.py wall_scene:=/path/wall_scene.json wall_id:=0 standoff:=0.9
   ros2 launch sim_gazebo sim.launch.py profile:=ur10e_telescopic
   ros2 launch sim_gazebo sim.launch.py base_motion:=true                 # planar base on /cmd_vel, /odom, TF odom -> base_footprint
@@ -65,7 +66,8 @@ WORLD_CAMERA_MODEL = '''  <model name="rgb_camera_world">
     </link>
   </model>
 '''
-CONTROLLER_NAMES = {'jtc': 'joint_trajectory_controller', 'jtac': 'combined_arm_lift_controller'}
+CONTROLLER_NAMES = {'jtc': 'joint_trajectory_controller', 'jtac': 'combined_arm_lift_controller',
+                    'cartesian_tracking': 'cartesian_tracking_controller'}
 
 
 def _write_yaml(data, prefix):
@@ -112,6 +114,15 @@ def _jtac_params(profile, joints, robot_description, conditioned=False, ft_filte
     params['fixed_world_frame'] = {'frame': {'id': fr['base']}}
     params.setdefault('gravity_compensation', {})['frame'] = {'id': fr['tcp']}
     return {'combined_arm_lift_controller': {'ros__parameters': params}}
+
+
+def _cartesian_tracking_params(profile, joints):
+    """cartesian_tracking_controller's own yaml with this robot's joints, chain and tool offset (opt-in)."""
+    cfg_path = os.path.join(get_package_share_directory('cartesian_tracking_controller'),
+                            'config', 'cartesian_tracking_controller.yaml')
+    with open(cfg_path) as f:
+        cfg = yaml.safe_load(f)
+    return prof.cartesian_tracking_overrides(cfg, joints, profile)
 
 
 def _spawner(name, param_file=None, extra=()):
@@ -327,9 +338,14 @@ def _launch(context):
                          'output_topic': '/ft_conditioner/wrench_conditioned',
                          'world_frame': fr['base'], 'tool_frame': fr['tcp'],
                          'payload_mass_kg': float(lc('payload_mass_kg'))}]))
-    if lc('controller') != 'none':
-        name = CONTROLLER_NAMES[lc('controller')]
-        params = (_jtc_params(joints) if lc('controller') == 'jtc'
+    # arm_controller:=cartesian_tracking is the opt-in alternative; empty keeps `controller` as before
+    arm = lc('arm_controller') or lc('controller')
+    if arm not in ('none', *CONTROLLER_NAMES):
+        raise ValueError(f'arm_controller:={arm}: use jtac or cartesian_tracking (or empty to use controller:=)')
+    if arm != 'none':
+        name = CONTROLLER_NAMES[arm]
+        params = (_jtc_params(joints) if arm == 'jtc'
+                  else _cartesian_tracking_params(profile, joints) if arm == 'cartesian_tracking'
                   else _jtac_params(profile, joints, robot_description, conditioned,
                                     float(lc('ft_filter')), lc('jtac_position_only') == 'true'))
         jsb = _spawner('joint_state_broadcaster')
@@ -382,6 +398,10 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz_wall_scene', default_value='', description='wall_scene.json for the wall display (default: wall_scene)'),
         DeclareLaunchArgument('gui', default_value='false', description='true opens the gz GUI (server only otherwise)'),
         DeclareLaunchArgument('controller', default_value='jtc', description='jtc | jtac | none'),
+        DeclareLaunchArgument('arm_controller', default_value='',
+                              description='empty = controller:= decides (unchanged). jtac = controller:=jtac. '
+                                          'cartesian_tracking = cartesian_tracking_controller (velocity commands, '
+                                          'reference_pose topic, no follow_joint_trajectory action), opt-in'),
         DeclareLaunchArgument('ft_conditioner', default_value='false',
                               description='true: start ft_conditioner (raw wrench -> tcp contact wrench) and '
                                           'point JTAC at the ft_conditioned_bridge sensor ft_sensor_tcp'),
