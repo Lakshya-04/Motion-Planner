@@ -317,6 +317,9 @@ A 2D ray-cast lidar on the root link: a fan of `mj_multiRay` in the sensor's x-y
 obstacles), never the robot's own bodies. It publishes `sensor_msgs/LaserScan` on `/scan` in frame `lidar_link`; the launch file
 adds the static TF `base_footprint -> lidar_link`. Off by default and then the MJCF is unchanged.
 
+`platform:=<profile or base name>` fills the lidar and depth arguments (mounts, lidar range, field of view, rate, noise, depth rate) and
+the two frame names from that platform's `sensors:` suite; arguments you pass still win. See [base_catalog.md](base_catalog.md#feeding-a-suite-to-the-simulators).
+
 | Argument | Default |
 |---|---|
 | `lidar_pose` (`x y z roll pitch yaw`, root frame) | `0.45 0 0.2 0 0 0`: front edge of the stock footprint, 0.2 m up |
@@ -996,6 +999,19 @@ sim (`wall_world.py`), a blocked region for the coverage planner and a surface i
 | `two_panels` | 0.9 m | full-height 40 mm rib, 30 mm proud, between the panels | multi-stand (two stands) |
 | `two_panels_plain` | 0.9 m | none (control) | multi-stand |
 | `two_panels_tall` | 0.9 m, wall z 0.3..2.3 m | none; patch z 0.6..2.0 m, so the lift has to telescope | multi-stand |
+
+Lift use in the tall pass (measured 2026-11-30 from `manager.log` `ARMSTATE` lines of three recorded MuJoCo runs: `mujoco-final-tall`,
+`night-allon-s02`, `night-nochain`; one run each). The lift does the vertical travel of the strokes: the `before_dock_wall_column_N`
+snapshots alternate between a lift of 0.01 to 0.05 m and 1.14 to 1.24 m (a swing of about 1.14 m of the 1.5 m stroke per column,
+`night-nochain` stand 0 differs only where the recovery re-docked), while the six arm joints change by about 1.1 rad in total
+between consecutive column starts. Summed over the snapshots of a stand: lift 6.0 m and arm 16.5 rad (stand 0), lift 3.8 m and arm
+14.1 rad (stand 1); the arm figure is dominated by the first dock (about 10 rad, stow to docked). The runs where the lift moves only
+to dock and stays at 0.0 to 0.1 m (`mujoco-main-liftcost`: lift 2.7 m over stand 0, 0.4 m over stand 1) are the ones where the arm
+reaches the top of the wall alone. Limits of this: the log has the arm state only at the start of each column (and at the first dock),
+so the travel inside a stroke is inferred, not sampled; `dock_ik_lift_cost_weight` was 2.0 in all four runs, so these runs do not show
+what the weight changes (the manager.yaml of `mujoco-main-liftcost` and `mujoco-final-tall` differ only in
+`wall_dock_after_navigate`, `wall_dock_planned_standoff` and `verify_result_path`, so the cause of the lift-low versus lift-high
+difference is not isolated).
 
 Scoring: each recording is scored twice with `score_run` (`docs/coverage_patterns.md`): `cov_wall` is the covered fraction of the wall
 minus the obstacle's own footprint, `cov_reach` the fraction of the wall minus the obstacle grown by the planner's 0.07 m

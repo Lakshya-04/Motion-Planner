@@ -401,3 +401,28 @@ def test_telescopic_stages_are_continuous_with_the_lift(stages, lift):
         assert tube == pytest.approx(column)
         top = travel + tube  # stage 1 starts at the column base, each tube is `column` tall
         assert top == pytest.approx(column + lift)  # = lift_carriage_link height
+
+
+def _plate_top_over_mount(robot):
+    """Height of the carriage plate's top face above the arm mounting plane (lift_output_link)."""
+    plate = robot.link_map['lift_carriage_link'].collision
+    top = plate.origin.xyz[2] + plate.geometry.size[2] / 2.0
+    return top - robot.joint_map['lift_output_joint'].origin.xyz[2]
+
+
+@pytest.mark.parametrize('arm_z', [0.02, 0.03, 0.04, 0.06])
+def test_legacy_carriage_plate_does_not_stand_above_the_arm_mount(arm_z):
+    """The default plate used to be 0.04 m thick with the arm mounted at 0.02 m, which buried the arm base in
+    it. The UR10e upper arm's collision mesh then overlapped the plate corner by up to 2 cm at a shoulder angle
+    past 0.55 rad and truncated the Cartesian wall strokes (pair arm_upper_arm_link <-> lift_carriage_link).
+    The plate top is now at most the mounting plane, and the mount height stays as the profile says."""
+    robot = _robot(arm='generic_6dof', lift='telescopic', lift_stroke=1.5, arm_mount_xyz=f'0 0 {arm_z}')
+    assert _plate_top_over_mount(robot) <= 1e-9
+    z = sum(robot.joint_map[j].origin.xyz[2] for j in ('lift_joint', 'lift_output_joint'))
+    assert z == pytest.approx(0.8 + arm_z)
+
+
+def test_explicit_carriage_size_is_left_alone():
+    robot = _robot(arm='generic_6dof', lift='telescopic', lift_stroke=1.5,
+                   lift_carriage_size='0.3 0.3 0.05', lift_column_size='0.25 0.25 0.8', lift_stage_sizes='0.2 0.2 0.8 0.15 0.15 0.8', lift_stage_rest_z='0 0')
+    assert robot.link_map['lift_carriage_link'].collision.geometry.size[2] == pytest.approx(0.05)

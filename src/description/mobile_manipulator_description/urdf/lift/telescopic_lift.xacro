@@ -66,9 +66,13 @@
 
     <xacro:property name="n_stages" value="${int(stages)}"/>
     <xacro:property name="explicit" value="${stage_sizes != ''}"/>
-    <!-- The fixed column and the carriage: given sizes, else the legacy ones. -->
+    <!-- The fixed column and the carriage: given sizes, else the legacy ones. The legacy plate is as thick
+         as the arm mount is high (capped at 0.04 m), so its top face is the mounting plane: a plate
+         standing above the arm base buried the base in it and the upper arm's collision mesh then
+         overlapped the plate corner by up to 2 cm once the shoulder pointed 0.55 rad below
+         horizontal, which truncated the Cartesian wall strokes on the second stand. -->
     <xacro:property name="col" value="${[float(v) for v in str(column_size).split()] if column_size != '' else [column_width, column_width, column_height]}"/>
-    <xacro:property name="car" value="${[float(v) for v in str(carriage_size).split()] if carriage_size != '' else [column_width * 1.4, column_width * 1.4, 0.04]}"/>
+    <xacro:property name="car" value="${[float(v) for v in str(carriage_size).split()] if carriage_size != '' else [column_width * 1.4, column_width * 1.4, min(0.04, max(float(str(arm_mount_xyz).split()[2]), 0.01))]}"/>
     <!-- Per stage [x, y, h, rest_dz], outermost first (3 slots; the unused ones are never rendered). -->
     <xacro:property name="sz_list" value="${[float(v) for v in str(stage_sizes).split()] if explicit else []}"/>
     <xacro:property name="rz_list" value="${[float(v) for v in str(stage_rest_z).split()] if explicit else []}"/>
