@@ -1,0 +1,19 @@
+# diff_drive_controller defaults for drive_type: skid (four wheels, two per side).
+# Docs: https://control.ros.org/jazzy/doc/ros2_controllers/diff_drive_controller/doc/userdoc.html
+# Joint names, wheel radius and separation are NOT here: sim_gazebo.base_drive fills them from the profile base: block.
+base_drive_controller:
+  ros__parameters:
+    type: diff_drive_controller/DiffDriveController
+    base_frame_id: base_footprint
+    odom_frame_id: odom
+    # the sim's /odom and TF odom -> base_footprint come from gz OdometryPublisher; do not publish a second one
+    enable_odom_tf: false
+    open_loop: false
+    use_stamped_vel: false
+    cmd_vel_timeout: 0.5
+    wheel_separation_multiplier: 1.0
+    left_wheel_radius_multiplier: 1.0
+    right_wheel_radius_multiplier: 1.0
+    # Skid steering slips: the effective track is wider than the geometric one. Calibrate this per vehicle
+    # (the controller docs describe wheel_separation_multiplier for exactly this); 1.0 is the uncalibrated value.
+    # wheel_separation_multiplier above stays 1.0 until measured.

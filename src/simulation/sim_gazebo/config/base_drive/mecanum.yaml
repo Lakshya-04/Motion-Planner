@@ -1,0 +1,13 @@
+# mecanum_drive_controller defaults for drive_type: omni (mecanum wheels, one velocity command per wheel).
+# Docs: https://control.ros.org/jazzy/doc/ros2_controllers/mecanum_drive_controller/doc/userdoc.html
+# Reference input is a TwistStamped on ~/reference (not cmd_vel). Wheel joint names, wheels_radius and
+# sum_of_robot_center_projection_on_X_Y_axis ((wheelbase + track) / 2) are filled from the profile.
+base_drive_controller:
+  ros__parameters:
+    type: mecanum_drive_controller/MecanumDriveController
+    base_frame_id: base_footprint
+    odom_frame_id: odom
+    enable_odom_tf: false
+    reference_timeout: 0.5
+    kinematics:
+      base_frame_offset: {x: 0.0, y: 0.0, theta: 0.0}

@@ -39,6 +39,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from mobile_manipulator_description.sensor_suite import DEPTH_ARGS, LIDAR_ARGS, resolve_sensor_args
+from sim_gazebo import base_drive
 from sim_gazebo import profile as prof
 from sim_gazebo import wall_world
 
@@ -341,6 +342,20 @@ def _launch(context):
             RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[ftb])),
             RegisterEventHandler(OnProcessExit(target_action=ftb, on_exit=[ctl])),
         ]
+    if lc('base_controller'):
+        # ros2_control drive controller picked from the profile's base (docs/sim_gazebo.md, sim_gazebo/base_drive.py)
+        base = profile.raw.get('base') or {}
+        mode = lc('base_drive_mode')
+        want = lc('base_controller')
+        kind, ctype, bparams = base_drive.select(base, mode)
+        if want != 'auto' and want != kind:
+            raise ValueError(f'base_controller:={want} but the profile base maps to {kind!r}; use auto or {kind}')
+        lacking = base_drive.missing_actuated_joints(robot_description, kind)
+        if lacking:
+            raise ValueError(f'base_controller:={kind}: the description has no actuated joints {lacking} (the wheels '
+                             'are fixed links so far); nothing to command')
+        actions.append(_spawner(base_drive.CONTROLLER_NAME, _write_yaml(bparams, 'sim_gz_base_'),
+                                ['--controller-type', ctype]))
     if lc('move_group') == 'true':
         # MoveIt for planning only (the same description the sim runs, hardware jtac_mock); execution stays
         # with the controller started above
@@ -388,6 +403,15 @@ def generate_launch_description():
                                           'VelocityControl, omni; the profile drive_type is not applied), nav_msgs/'
                                           'Odometry on /odom and TF odom -> base_footprint (OdometryPublisher); false '
                                           'pins the base to the world'),
+        DeclareLaunchArgument('base_controller', default_value='',
+                              description='ros2_control drive controller for the base, picked from the profile base '
+                                          'drive_type: auto | diff_drive | skid_steer | mecanum | ackermann; empty '
+                                          'starts none (the base_motion VelocityControl path is separate). Fails '
+                                          'with a message when the profile has no standard controller or the wheels '
+                                          'are not actuated joints'),
+        DeclareLaunchArgument('base_drive_mode', default_value='',
+                              description='base drive mode to pick the controller for (omni, diff_turn_in_place, skid, '
+                                          'ackermann, crab, spin); empty uses the profile drive_type'),
         DeclareLaunchArgument('platform', default_value='',
                               description='profile or base name whose sensors: suite sets the lidar_* and depth_sensor_* '
                                           'values and frames (explicit arguments still win); empty keeps the defaults. '
