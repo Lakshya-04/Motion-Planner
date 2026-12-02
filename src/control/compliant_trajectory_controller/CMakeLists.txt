@@ -442,6 +442,15 @@ if(BUILD_TESTING)
   if(TARGET test_integration_period)
     target_include_directories(test_integration_period PRIVATE include)
   endif()
+
+  # Reset-to-measured offset of a runaway reset (ROS-free helper; the header also holds the AdmittanceRule subclass).
+  ament_add_gtest(test_runaway_reset
+    test/test_runaway_reset.cpp
+  )
+  if(TARGET test_runaway_reset)
+    target_include_directories(test_runaway_reset PRIVATE include)
+    target_link_libraries(test_runaway_reset admittance_controller::admittance_controller)
+  endif()
 endif()
 
 ament_package()

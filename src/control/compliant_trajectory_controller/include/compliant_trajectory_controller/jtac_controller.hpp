@@ -153,6 +153,7 @@
 #include "std_msgs/msg/float64_multi_array.hpp"
 #include "trajectory_msgs/msg/joint_trajectory.hpp"
 #include "compliant_trajectory_controller/integration_period.hpp"
+#include "compliant_trajectory_controller/runaway_reset.hpp"
 
 namespace compliant_trajectory_controller
 {
@@ -302,7 +303,7 @@ private:
   // are reused directly against get_node() rather than via AdmittanceRuleCompliancePort.
   std::shared_ptr<admittance_controller::ParamListener> param_listener_;
   admittance_controller::Params params_;
-  std::unique_ptr<admittance_controller::AdmittanceRule> admittance_rule_;
+  std::unique_ptr<SeedableAdmittanceRule> admittance_rule_;
   size_t num_joints_{0};
   std::vector<std::string> joint_names_;
   std::vector<std::string> command_interface_types_;  ///< e.g. ["position", "velocity"].
@@ -312,6 +313,9 @@ private:
   /// Longest step (s) the admittance integrator and the force limiter take in one cycle; 0 = no cap. See
   /// integration_period.hpp.
   double max_integration_period_s_{kDefaultMaxIntegrationPeriodS};
+  /// Parameter reset_to_measured_on_runaway (default false): after a "Cartesian offset diverged" reset restart the
+  /// compliance offset at the measured pose instead of the reference. See runaway_reset.hpp.
+  bool reset_to_measured_on_runaway_{false};
   bool enable_redundancy_weighting_{false};
   std::vector<double> redundancy_weights_;
   /// A SEPARATE instance from admittance_rule_'s own internal kinematics_ (private, not exposed)

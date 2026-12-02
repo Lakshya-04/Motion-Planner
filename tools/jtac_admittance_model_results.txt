@@ -1,0 +1,60 @@
+D = 587.9 N s/m; explicit-Euler damping bound dt < 27.2 ms; MODEL, not a simulator result; 8 seeds, 60 s each
+
+post-reset (reset forced at 30 s while holding): worst post-reset peak / mean post-reset 6-14 N fraction of the following 30 s
+  euler_nocap (no cap)                          131.8 N  band  99.35%
+  euler_cap15 (shipped)                         131.8 N  band  99.35%
+  semi_implicit_nocap                           143.6 N  band  98.93%
+  semi_implicit_cap15                           143.6 N  band  98.93%
+  euler_nocap + reset_to_measured                12.8 N  band 100.00%
+  euler_cap15 + reset_to_measured                12.8 N  band 100.00%
+  semi_implicit_nocap + reset_to_measured        12.8 N  band 100.00%
+
+scenario nominal: worst peak over seeds / mean peak / mean 6-14 N fraction (hold window) / mean resets
+  euler_nocap (no cap)                           18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_cap15 (shipped)                          18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_cap10                                    18.5 N     18.5 N  band 100.00%  resets   0.0
+  semi_implicit_nocap                            18.5 N     18.5 N  band 100.00%  resets   0.0
+  semi_implicit_cap15                            18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_nocap + reset_to_measured                18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_cap15 + reset_to_measured                18.5 N     18.5 N  band 100.00%  resets   0.0
+  semi_implicit_nocap + reset_to_measured        18.5 N     18.5 N  band 100.00%  resets   0.0
+
+scenario log: worst peak over seeds / mean peak / mean 6-14 N fraction (hold window) / mean resets
+  euler_nocap (no cap)                           18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_cap15 (shipped)                          18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_cap10                                    18.6 N     18.5 N  band 100.00%  resets   0.0
+  semi_implicit_nocap                            18.5 N     18.5 N  band 100.00%  resets   0.0
+  semi_implicit_cap15                            18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_nocap + reset_to_measured                18.5 N     18.5 N  band 100.00%  resets   0.0
+  euler_cap15 + reset_to_measured                18.5 N     18.5 N  band 100.00%  resets   0.0
+  semi_implicit_nocap + reset_to_measured        18.5 N     18.5 N  band 100.00%  resets   0.0
+
+scenario busy: worst peak over seeds / mean peak / mean 6-14 N fraction (hold window) / mean resets
+  euler_nocap (no cap)                           19.2 N     18.7 N  band 100.00%  resets   0.0
+  euler_cap15 (shipped)                          20.4 N     18.9 N  band 100.00%  resets   0.0
+  euler_cap10                                    21.0 N     19.4 N  band 100.00%  resets   0.0
+  semi_implicit_nocap                            19.3 N     18.7 N  band 100.00%  resets   0.0
+  semi_implicit_cap15                            20.5 N     19.0 N  band 100.00%  resets   0.0
+  euler_nocap + reset_to_measured                19.2 N     18.7 N  band 100.00%  resets   0.0
+  euler_cap15 + reset_to_measured                20.4 N     18.9 N  band 100.00%  resets   0.0
+  semi_implicit_nocap + reset_to_measured        19.3 N     18.7 N  band 100.00%  resets   0.0
+
+scenario burst: worst peak over seeds / mean peak / mean 6-14 N fraction (hold window) / mean resets
+  euler_nocap (no cap)                           85.3 N     35.0 N  band 100.00%  resets   0.0
+  euler_cap15 (shipped)                          24.2 N     19.7 N  band 100.00%  resets   0.0
+  euler_cap10                                    28.6 N     20.8 N  band 100.00%  resets   0.0
+  semi_implicit_nocap                            20.2 N     18.7 N  band 100.00%  resets   0.0
+  semi_implicit_cap15                            25.4 N     20.0 N  band 100.00%  resets   0.0
+  euler_nocap + reset_to_measured                85.3 N     35.0 N  band 100.00%  resets   0.0
+  euler_cap15 + reset_to_measured                24.2 N     19.7 N  band 100.00%  resets   0.0
+  semi_implicit_nocap + reset_to_measured        20.2 N     18.7 N  band 100.00%  resets   0.0
+
+scenario longburst: worst peak over seeds / mean peak / mean 6-14 N fraction (hold window) / mean resets
+  euler_nocap (no cap)                          727.2 N    139.7 N  band 100.00%  resets   0.1
+  euler_cap15 (shipped)                          23.4 N     19.7 N  band 100.00%  resets   0.0
+  euler_cap10                                    28.1 N     20.9 N  band 100.00%  resets   0.0
+  semi_implicit_nocap                            19.6 N     18.7 N  band 100.00%  resets   0.0
+  semi_implicit_cap15                            23.6 N     19.8 N  band 100.00%  resets   0.0
+  euler_nocap + reset_to_measured               727.2 N    139.7 N  band 100.00%  resets   0.1
+  euler_cap15 + reset_to_measured                23.4 N     19.7 N  band 100.00%  resets   0.0
+  semi_implicit_nocap + reset_to_measured        19.6 N     18.7 N  band 100.00%  resets   0.0
