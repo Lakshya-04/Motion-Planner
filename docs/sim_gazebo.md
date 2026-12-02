@@ -127,6 +127,35 @@ Differences from MuJoCo: `VelocityControl` has no command timeout (a stale `/cmd
 acceleration limits (use `stand_navigator`'s), omni only (the profile `drive_type` is not applied, `vy` is not dropped for
 `diff`), and no odom noise. The manager pass with a free base is the multi-stand pass below.
 
+## Drive controller per base profile (`base_controller:=`)
+
+`base_controller:=auto` (or the kind by name) starts the ros2_control drive controller that matches the profile's
+`base.drive_type`, or `base_drive_mode:=<mode>` for one of the base modes (omni, diff_turn_in_place, skid, ackermann,
+crab, spin). The selection and the parameters live in `sim_gazebo/base_drive.py` (no ROS imports); the per-kind defaults
+are in `config/base_drive/*.yaml`; joint names and geometry (`wheel_radius_m`, `track_m`, `wheelbase_m`) come from the
+profile `base:` block. The controller is named `base_drive_controller`, its odom TF is off (`enable_odom_tf: false`),
+because gz `OdometryPublisher` owns `odom -> base_footprint`.
+
+| Profile `drive_type` / mode | Controller (ros2_controllers) | Status |
+|---|---|---|
+| `diff` | `diff_drive_controller/DiffDriveController`, wheels `l`, `r` | standard |
+| `skid` (4 wheels) | `diff_drive_controller`, left `fl rl`, right `fr rr` | standard; skid slip is not calibrated (`wheel_separation_multiplier` stays 1.0) |
+| `omni` (mecanum) | `mecanum_drive_controller/MecanumDriveController`, wheels `fl fr rl rr` | standard; input is a `TwistStamped` on `~/reference`. An `omni` profile that is not mecanum (swerve, the abstract `generic_base`) does not fit it |
+| mode `ackermann` | `ackermann_steering_controller/AckermannSteeringController`, steer `fl fr`, drive `rl rr` | standard, front steering only: it does not drive a rear-steered chassis |
+| `4ws` (drive_type), mode `crab`, `spin` | none | no standard controller; needs a custom controller or the vendor driver (Ranger Mini) |
+
+Docs: [diff_drive_controller](https://control.ros.org/jazzy/doc/ros2_controllers/diff_drive_controller/doc/userdoc.html),
+[mecanum_drive_controller](https://control.ros.org/jazzy/doc/ros2_controllers/mecanum_drive_controller/doc/userdoc.html),
+[ackermann_steering_controller](https://control.ros.org/jazzy/doc/ros2_controllers/ackermann_steering_controller/doc/userdoc.html).
+
+Not working yet: the description's wheel joints are `fixed`, so no wheel or steering joint is actuated. The launch
+therefore stops with a message naming the missing joints instead of spawning a controller that cannot configure, and it
+also stops for a profile with no standard controller or with `wheel_radius_m` / `track_m` / `wheelbase_m` unset. Until the
+wheels become continuous joints with a gz velocity interface, `base_motion:=true` (VelocityControl) is the way to move the
+base. The parameter names were read from the `ros2_controllers` headers installed on the dev machine (Humble backport
+2.54.1), not from a Jazzy build, and nothing here has been run in a simulator.
+Tests: `test/test_base_drive.py` (selection per profile, parameters, yaml/launch consistency; no sim).
+
 ## Gravity check
 
 `ros2 run sim_gazebo gravity_check.py` starts the sim, drives home and a few poses through the joint trajectory
