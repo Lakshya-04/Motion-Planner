@@ -164,6 +164,18 @@ controller, and compares the effort Gazebo reports for each joint at rest with t
 `--tol` (default 2 N m or N). The telescopic stages are compared as outputs of their own, because Gazebo reports the
 lift joint alone. Result and numbers: [gravity_compensation.md](gravity_compensation.md).
 
+## Effort interfaces (plan only, not implemented)
+
+`joint_impedance_controller` writes `<joint>/effort`. Today the Gazebo ros2_control setup exposes position and velocity commands only,
+so the controller cannot run here. Plan: (1) a description flag that adds `<command_interface name="effort"/>` per arm joint to the
+`gz_ros2_control` `<ros2_control>` block and drops position and velocity for those joints (a joint can be claimed by one
+interface type at a time in the controller manager's resource model, so this is a mode, not an addition); (2) set the joint
+`effort` limits and a little joint damping so the implicit physics step stays stable at the control rate; (3) gravity: leave
+Gazebo gravity on, feed the controller `gravity_core` through the `bias` topic or turn per-link gravity off for the arm links
+(`<gravity>false</gravity>`) as the quick test; (4) a spawn of `joint_impedance_controller` next to the existing controllers
+in `config/`, inactive by default; (5) a test that holds a pose, then steps `~/target`, comparing against the MuJoCo effort mode.
+None of this is done; nothing has run in Gazebo.
+
 ## Depth sensor (`depth_sensor:=true`)
 
 Default `false`: nothing is added. With `true` the description gets `depth_sensor_link` (on `base_footprint` at

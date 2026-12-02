@@ -15,6 +15,8 @@ What is generated
   * `<equality><joint>` constraints for URDF `<mimic>` joints (the telescopic lift stages);
   * one position actuator per commanded joint. kp / kv come from the joint effort limit, the force
     range is the effort limit; the plugin drives them with position + velocity feed-forward;
+  * optionally (`effort_actuators`, off by default) torque `<motor>` actuators in place of the position ones,
+    ctrlrange == forcerange == the joint effort limit, no bias; the MuJoCo plugin does not drive them yet;
   * a force and a torque sensor on the site `ft_sensor` (at the wrist, the origin of the tool mount, with
     the tool, its weight and inertia beyond it) and a site `tcp_site`,
     plus a thin contact pad at the TCP so a wall touch happens where coverage poses are defined;
@@ -203,6 +205,12 @@ DEFAULTS = dict(
     ignore_hops=2,
     maxhullvert=64,
     gravcomp=True,
+    # False (default): position actuators as above. True: one `<motor>` per commanded joint with
+    # ctrlrange == forcerange == +-effort limit (so a torque command is not clipped to MuJoCo's default +-1
+    # and is not clipped below the limit either) and no affine bias, i.e. no hidden PD term. For a
+    # torque-mode controller (joint_impedance_controller); pair it with gravcomp=False (or a list) so
+    # the arm weight is the controller's job. Base joints keep their position actuators.
+    effort_actuators=False,
     revolute_kp_per_effort=10.0,     # N m/rad per N m of effort limit
     prismatic_kp_per_effort=100.0,   # N/m per N of effort limit
     kv_over_kp=0.1,                  # seconds
@@ -420,6 +428,13 @@ def urdf_to_mjcf(urdf_text, out_dir, urdf_dir='.', home=None, ft_link='tool_moun
         j = joint_by_name[name]
         prismatic = j.type == 'prismatic'
         effort = j.effort if j.effort > 0 else (1000.0 if prismatic else 50.0)
+        if opt['effort_actuators']:
+            # <motor> is a general actuator with gaintype fixed, biastype none, so biasprm is zero by
+            # construction: nothing but the commanded torque acts (the affine-bias trap).
+            ET.SubElement(actuators, 'motor', name=f'act_{name}', joint=name, gear='1',
+                          ctrlrange=_fmt([-effort, effort]), forcerange=_fmt([-effort, effort]),
+                          ctrllimited='true', forcelimited='true')
+            continue
         kp = effort * (opt['prismatic_kp_per_effort'] if prismatic else opt['revolute_kp_per_effort'])
         ET.SubElement(actuators, 'position', name=f'act_{name}', joint=name, kp=_fmt([kp]),
                       kv=_fmt([kp * opt['kv_over_kp']]), forcerange=_fmt([-effort, effort]))
@@ -437,6 +452,12 @@ def urdf_to_mjcf(urdf_text, out_dir, urdf_dir='.', home=None, ft_link='tool_moun
                       data='1' if drive == 'diff' else '0')
         ET.SubElement(custom, 'numeric', name='sim_mujoco_base_max_vel',
                       data=_fmt([bm.get('max_linear', 0.5), bm.get('max_angular', 1.0)]))
+
+    if opt['effort_actuators']:
+        custom = mj.find('custom')
+        if custom is None:
+            custom = ET.SubElement(mj, 'custom')
+        ET.SubElement(custom, 'numeric', name='sim_mujoco_effort_actuators', data='1')
 
     if opt['depth_sensor'] is not None:
         d = dict(DEPTH_DEFAULTS, **opt['depth_sensor'])

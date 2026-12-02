@@ -1,0 +1,17 @@
+# Example only; not loaded by any launch file. Needs a hardware or simulator that exports <joint>/effort
+# command interfaces (not the current MuJoCo plugin or the Gazebo setup, see the README).
+joint_impedance_controller:
+  ros__parameters:
+    joints: [joint1, joint2, joint3, joint4, joint5, joint6]
+    kp: [400.0, 400.0, 300.0, 100.0, 100.0, 50.0]   # N m/rad, one value (all joints) or one per joint
+    kd: [40.0, 40.0, 30.0, 10.0, 10.0, 5.0]         # N m s/rad
+    effort_limits: [150.0, 150.0, 150.0, 28.0, 28.0, 28.0]   # the URDF effort limits: required, no default
+    ramp_time: 1.0          # s, Kp and Kd rise by smoothstep after activation (0 = off)
+    ramp_bias: false        # true: the bias ramps with the gains
+    torque_rate_limit: 0.0  # N m/s per joint, 0 = off
+    target_duration: 2.0    # s, minimum-jerk move to a ~/target
+    bias:
+      source: topic         # none | topic | interface
+      interface: gravity    # state interface name when source is interface
+      timeout: 0.1          # s; a stale topic bias returns ERROR and stops the controller
+    diagnostics_rate: 10.0
