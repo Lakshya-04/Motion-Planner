@@ -1,0 +1,44 @@
+# trajectory_reference_bridge
+
+Serves the `follow_joint_trajectory` action the manipulation manager calls and turns the joint trajectory into Cartesian references for `cartesian_tracking_controller` (`reference_pose`, `reference_twist`). The controller has no trajectory action and no force input; this node is the missing bridge between the two.
+
+## Tier
+
+ROS node (`trajectory_reference_bridge_node`) around a ROS-free core (`bridge_core.hpp`, Eigen and `diff_ik_core` only, host gtests).
+
+## What it does
+
+1. A goal arrives: joint names are checked against `joints` (any order, reordered), times must be increasing and finite, positions finite. Else the goal is aborted with `INVALID_JOINTS` / `INVALID_GOAL`.
+2. At `rate` Hz (set it to the controller's update rate) the trajectory is sampled: cubic Hermite between two points that both carry velocities, linear otherwise, held at the ends.
+3. The sample goes through forward kinematics (`kinematics_interface`, KDL, base to `kinematics.tip` = the flange, the same chain as the controller) and `diff_ik_core::toolPoseFromFlange` with `tool.xyz` / `tool.rpy` (**must equal the controller's tool offset**; the sim launches copy it from the controller's parameters). The pose goes out on `/<controller_name>/reference_pose`. The twist (`reference_twist`) is the time derivative of that pose by a second-order difference of FK samples (central inside, one-sided within a step of the ends), so no Jacobian is needed here.
+4. Feedback (`desired`, `actual`, `error` in joint space) is published every step. `actual` comes from `joint_states`; a joint state older than `joint_state_timeout` counts as missing.
+5. Result: after the trajectory time the goal succeeds when the contact point is within `goal_position_tolerance` / `goal_orientation_tolerance` of the last reference. It is aborted with `GOAL_TOLERANCE_VIOLATED` when that does not happen within the goal's `goal_time_tolerance` (`default_goal_time_tolerance` if the goal gives 0, so a goal never hangs) or when there is no joint state to check. `path_position_tolerance` / `path_orientation_tolerance` (0 = off) abort with `PATH_TOLERANCE_VIOLATED` while running.
+6. Cancel and abort publish one hold reference (the measured pose, zero twist) so the controller stops there at once and not when its reference goes stale. A new goal preempts the running one (the old one is aborted). With no joint state no hold reference can be made; the controller then holds when its `reference_timeout` expires.
+
+Tolerances are in task space on purpose: the controller tracks the contact pose, and the redundant joints (lift plus arm) can end away from the goal's joint values. The goal's per-joint `path_tolerance` / `goal_tolerance` are only checked with `use_joint_tolerances: true`.
+
+## What the manager additionally asks of a controller, and what happens here
+
+The manager (`manipulation_manager_node.cpp`) takes everything from one name, `controller_name`: the action `/<name>/follow_joint_trajectory`, the topic `/<name>/target_force_n` (`std_msgs/Float64`, contact strokes) and parameter calls on `/<name>` (`admittance.selected_axes`, a bool array, set around contact strokes). Point `controller_name` at this node (`trajectory_reference_bridge`, what `MULTI_STAND_ARM_CONTROLLER=cartesian_tracking` does): the action is served, the parameter is declared and accepted, the topic is subscribed.
+
+**There is no force regulation in this path.** `admittance.selected_axes` and `target_force_n` are accepted and ignored (one warning each time a non-zero value arrives), so a contact stroke runs position only, to the planned press depth. Nothing here, and nothing in `cartesian_tracking_controller`, measures or regulates a contact force. Next step, not done: a force input on the controller (for example a wrench topic and a normal-axis twist from a force error, or an admittance stage that shifts `reference_pose`), then forward `target_force_n` to it.
+
+## Parameters
+
+`joints`, `kinematics.{plugin_name,plugin_package,base,tip,alpha}`, `tool.{xyz,rpy}`, `robot_description`, `controller_name` (`cartesian_tracking_controller`), `frame_id` (header of the references, not checked by the controller), `rate`, `goal_position_tolerance`, `goal_orientation_tolerance`, `path_position_tolerance`, `path_orientation_tolerance`, `default_goal_time_tolerance`, `use_joint_tolerances`, `joint_state_timeout`, `admittance.selected_axes`. `config/trajectory_reference_bridge.yaml` is the demo-robot example.
+
+## Tests
+
+`test/bridge_core_test.cpp`, 13 gtests: sampling (reordering, Hermite derivative, linear, ends, bad goals), reference pose against the FK of a lift-plus-6R DH chain (`diff_ik_core/test/chain_helper.hpp`) with a tool offset, twist against contact Jacobian times joint velocity, success, goal timeout and the hold reference, missing joint state, path tolerance, optional joint tolerances, cancel (with and without a joint state), rejected goals.
+
+```bash
+docker/tools/run_host_core_tests.sh -k bridge_core
+```
+
+## Status and limits
+
+- Not run in a simulator or on hardware. The ROS node was **not compiled** (the build host has no ROS); only the core is built and tested, with g++ and gtest.
+- No force regulation (above).
+- The reference jumps to the first point at once: if the arm is far from the first point of the trajectory the controller's feedback limits pull it there while the trajectory time runs, and a path tolerance may trip. The manager starts strokes from the current state.
+- Single-threaded node, one goal at a time. The twist is a finite difference of the sampled trajectory, not the planner's own velocity.
+- Frame ids are not checked; references are in the kinematics base frame, like the controller's.

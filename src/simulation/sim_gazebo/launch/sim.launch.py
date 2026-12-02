@@ -125,6 +125,19 @@ def _cartesian_tracking_params(profile, joints):
     return prof.cartesian_tracking_overrides(cfg, joints, profile)
 
 
+def _bridge_node(ct_params, robot_description):
+    """trajectory_reference_bridge with the controller's chain and tool offset: serves the manager's
+    follow_joint_trajectory action and feeds the controller's reference topics (opt-in, no force regulation)."""
+    with open(os.path.join(get_package_share_directory('trajectory_reference_bridge'),
+                           'config', 'trajectory_reference_bridge.yaml')) as f:
+        cfg = yaml.safe_load(f)
+    prof.trajectory_reference_bridge_overrides(cfg, ct_params['cartesian_tracking_controller']['ros__parameters'])
+    return Node(package='trajectory_reference_bridge', executable='trajectory_reference_bridge_node',
+                name='trajectory_reference_bridge', output='screen',
+                parameters=[cfg['trajectory_reference_bridge']['ros__parameters'],
+                            {'robot_description': robot_description, 'use_sim_time': True}])
+
+
 def _spawner(name, param_file=None, extra=()):
     args = [name, '--controller-manager', '/controller_manager', '--controller-manager-timeout', '60']
     if param_file:
@@ -358,6 +371,8 @@ def _launch(context):
             RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[ftb])),
             RegisterEventHandler(OnProcessExit(target_action=ftb, on_exit=[ctl])),
         ]
+        if arm == 'cartesian_tracking':
+            actions.append(_bridge_node(params, robot_description))
     if lc('base_controller'):
         # ros2_control drive controller picked from the profile's base (docs/sim_gazebo.md, sim_gazebo/base_drive.py)
         base = profile.raw.get('base') or {}
@@ -401,7 +416,8 @@ def generate_launch_description():
         DeclareLaunchArgument('arm_controller', default_value='',
                               description='empty = controller:= decides (unchanged). jtac = controller:=jtac. '
                                           'cartesian_tracking = cartesian_tracking_controller (velocity commands, '
-                                          'reference_pose topic, no follow_joint_trajectory action), opt-in'),
+                                          'reference_pose topic; starts trajectory_reference_bridge, which serves the '
+                                          'follow_joint_trajectory action, no force regulation), opt-in'),
         DeclareLaunchArgument('ft_conditioner', default_value='false',
                               description='true: start ft_conditioner (raw wrench -> tcp contact wrench) and '
                                           'point JTAC at the ft_conditioned_bridge sensor ft_sensor_tcp'),

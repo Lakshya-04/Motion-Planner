@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>trajectory_reference_bridge</name>
+  <version>0.1.0</version>
+  <description>
+    Serves the follow_joint_trajectory action the manipulation manager calls and turns the joint trajectory into
+    Cartesian references (contact pose and twist, by forward kinematics) for cartesian_tracking_controller. Accepts
+    and ignores the manager's admittance parameter and target-force topic: there is no force regulation in this path.
+  </description>
+  <maintainer email="100lakshyaagarwal@gmail.com">Lakshya Agarwal</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>control_msgs</depend>
+  <depend>diff_ik_core</depend>
+  <depend>eigen</depend>
+  <depend>geometry_msgs</depend>
+  <depend>kinematics_interface</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>trajectory_msgs</depend>
+
+  <!-- The KDL plugin is loaded by name at start-up, as the controller does. -->
+  <exec_depend>kinematics_interface_kdl</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
