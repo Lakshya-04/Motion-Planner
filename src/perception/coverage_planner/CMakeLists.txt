@@ -26,6 +26,7 @@ add_library(coverage_planner_core
   src/core/wall_pose_lift.cpp
   src/core/coverage_pass_expander.cpp
   src/core/wall_scene_loader.cpp
+  src/core/wall_openings.cpp
   src/core/wall_rasterizer.cpp
   src/core/coverage_patterns.cpp
   src/core/coverage_from_scan.cpp
@@ -161,6 +162,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_wall_scene test/core/wall_scene_test.cpp)
   target_link_libraries(test_wall_scene coverage_planner_core)
   target_compile_definitions(test_wall_scene PUBLIC
+    WALL_SCENE_SAMPLE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test/data/wall_scene.json")
+
+  ament_add_gtest(test_wall_openings test/core/wall_openings_test.cpp)
+  target_link_libraries(test_wall_openings coverage_planner_core)
+  target_compile_definitions(test_wall_openings PUBLIC
     WALL_SCENE_SAMPLE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test/data/wall_scene.json")
 
   ament_add_gtest(test_wall_pose_lift test/core/wall_pose_lift_test.cpp)

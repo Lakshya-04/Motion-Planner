@@ -39,7 +39,7 @@ add_executable(safety_chain_node src/safety_chain_node.cpp)
 target_link_libraries(safety_chain_node ${PROJECT_NAME} ros_adapters::ros_adapters)
 ament_target_dependencies(safety_chain_node rclcpp geometry_msgs sensor_msgs std_msgs std_srvs)
 install(TARGETS safety_chain_node DESTINATION lib/${PROJECT_NAME})
-install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
 install(
   DIRECTORY include/
@@ -77,6 +77,11 @@ if(BUILD_TESTING)
 
   ament_add_gtest(safety_chain_node_core_test test/safety_chain_node_core_test.cpp)
   target_link_libraries(safety_chain_node_core_test ${PROJECT_NAME})
+
+  find_package(ament_cmake_pytest QUIET)
+  if(ament_cmake_pytest_FOUND)
+    ament_add_pytest_test(test_safety_chain_launch test/test_safety_chain_launch.py)
+  endif()
 
   find_package(ament_lint_auto QUIET)
   if(ament_lint_auto_FOUND)

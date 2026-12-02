@@ -6,6 +6,10 @@
   # no profile: both thresholds explicitly (0 disables a check)
   ros2 launch safety_monitor safety_chain.launch.py force_abort_n:=60.0 torque_abort_nm:=8.0
 
+  # thresholds, timeouts and topics from a parameter file (applied last, overrides the arguments)
+  ros2 launch safety_monitor safety_chain.launch.py params_file:=$(ros2 pkg prefix safety_monitor)/share/safety_monitor/config/safety_chain.yaml
+
+The manager launch starts it with that file when run with safety_chain:=true.
 Reset after the cause is gone: ros2 service call /safety_chain_node/reset std_srvs/srv/Trigger
 Parameters are documented in docs/safety_chain.md ('ROS node'). Nothing consumes the arm stop topic yet.
 """
@@ -53,11 +57,14 @@ def _node(context):
     params = {k: ParameterValue(LaunchConfiguration(k), value_type=v[1]) for k, v in ARGS.items()}
     for c in CAUSES:
         params['severity.' + c] = ParameterValue(LaunchConfiguration(_sev_arg(c)), value_type=str)
+    params_file = LaunchConfiguration('params_file').perform(context)
     return [Node(package='safety_monitor', executable='safety_chain_node', output='screen',
-                 parameters=[params])]
+                 parameters=[params] + ([params_file] if params_file else []))]
 
 
 def generate_launch_description():
-    declared = [DeclareLaunchArgument(k, default_value=v[0]) for k, v in ARGS.items()]
+    declared = [DeclareLaunchArgument('params_file', default_value='',
+                                      description='YAML of safety_chain_node parameters, applied last')]
+    declared += [DeclareLaunchArgument(k, default_value=v[0]) for k, v in ARGS.items()]
     declared += [DeclareLaunchArgument(_sev_arg(c), default_value=SEVERITY_DEFAULTS[c]) for c in CAUSES]
     return LaunchDescription(declared + [OpaqueFunction(function=_node)])

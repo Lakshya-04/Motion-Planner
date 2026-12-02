@@ -76,8 +76,8 @@ Rules, all covered by gtests (`safety_chain_test.cpp`):
 > **Not compiled and not run.** The node was written and reviewed by hand on a host that cannot build this
 > workspace (Humble headers, Jazzy target) with the simulators busy. Only its ROS-free helpers
 > (`safety_chain_node_core.hpp`, 8 host gtests) were tested. **Nothing consumes the stop topic yet**: JTAC, the
-> manager and the base do not subscribe to it. The node is not started by any existing launch file;
-> run it with `ros2 launch safety_monitor safety_chain.launch.py` (see the launch file's docstring). Not a certified safety function.
+> manager and the base do not subscribe to it. The node is started by no launch file unless asked
+> (`safety_chain:=true`, next subsection); run it alone with `ros2 launch safety_monitor safety_chain.launch.py` (see the launch file's docstring). Not a certified safety function.
 
 What it does, every `1 / rate_hz` seconds: steps the `SafetyChain` and publishes.
 
@@ -91,6 +91,21 @@ What it does, every `1 / rate_hz` seconds: steps the `SafetyChain` and publishes
 | out | `arm_stop_topic` `/safety_chain/arm_stop` | `std_msgs/Bool`, transient_local | `true` in HOLD and ESTOP, `false` in OK; on change |
 | out | `cmd_vel_topic` `/cmd_vel` | `geometry_msgs/Twist` | an all-zero Twist every step while the chain says `base_stop`; nothing in OK. Put it behind a `twist_mux` priority, a competing publisher on the same topic is not overridden |
 | service | `~/reset` | `std_srvs/Trigger` | `SafetyChain::reset()`; on refusal `success` is false and `message` names the active cause, e.g. `reset refused: still active: operator_estop` |
+
+### Starting it with a mission (`safety_chain:=true`)
+
+`ros2 launch manipulation_manager manipulation_manager.launch.py safety_chain:=true` includes
+`safety_chain.launch.py` with [`safety_monitor/config/safety_chain.yaml`](../src/control/safety_monitor/config/safety_chain.yaml)
+(the argument defaults to `false`, so nothing changes without it). The file holds the e-stop and fault topics, the 60 N / 8 Nm
+placeholder limits (lower them at commissioning), the 0.1 s stale-stream timeouts, the existing wrench and joint-state topics and the
+severities; it is applied after the launch arguments, so it overrides them. Use `use_sim_time` of the manager launch (passed on).
+The same file works standalone: `safety_chain.launch.py params_file:=<path>`.
+
+Status: the manager does not subscribe to the chain. Observe it from outside with
+`ros2 topic echo /safety_chain/state` (`OK`, `HOLD ...`, `ESTOP ...`, latched) and `/safety_chain/arm_stop`; trip it with
+`ros2 topic pub --once /safety_chain/estop std_msgs/msg/Bool "{data: true}"`; reset with the `~/reset` service. A manager-side
+subscription (pause the mission on `arm_stop`) is future work. Tests: `safety_monitor/test/test_safety_chain_launch.py` (YAML keys
+against the node's parameters, topics against the launch defaults, the opt-in argument); the launch itself was not run.
 
 Why a latched `Bool` for the arm stop: it is the least invasive interface. No existing node has to change or link to
 this package, a later consumer (JTAC, the manager) adds one subscription, and a transient_local topic is seen by a
