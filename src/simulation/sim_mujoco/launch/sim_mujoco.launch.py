@@ -13,7 +13,9 @@ MuJoCo plugin), robot_state_publisher, joint_state_broadcaster and one trajector
 
 arm_controller:=cartesian_tracking  starts cartesian_tracking_controller (spawned under its own name) instead of
                  the trajectory controller, from its own yaml with joints, chain (base -> flange) and the
-                 flange -> tcp offset taken from the profile; default off (arm_controller empty).
+                 flange -> tcp offset taken from the profile; default off (arm_controller empty). Also starts
+                 trajectory_reference_bridge (/trajectory_reference_bridge/follow_joint_trajectory, joint
+                 trajectory -> reference_pose / reference_twist); no force regulation in this path.
 controller:=jtc  joint_trajectory_controller (position command; default)
 controller:=jtac compliant_trajectory_controller/JtacController from the repo's own
                  jtac_controller.yaml, with the joint names, kinematics chain, F/T sensor name and
@@ -79,7 +81,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from mobile_manipulator_description.sensor_suite import DEPTH_ARGS, LIDAR_ARGS, resolve_sensor_args
 from sim_mujoco.sim_noise import parse_sim_noise
 from sim_mujoco.generate import (cartesian_tracking_overrides, command_joints, generate, jtac_overrides, load_profile, render_urdf,
-                                 tool_payload)
+                                 tool_payload, trajectory_reference_bridge_overrides)
 
 CONTROLLER_NAME = 'combined_arm_lift_controller'
 CT_CONTROLLER_NAME = 'cartesian_tracking_controller'
@@ -133,6 +135,14 @@ def _cartesian_tracking_params(joints, update_rate, profile):
         }},
         **cfg,
     }
+
+
+def _bridge_params(ct_params):
+    """trajectory_reference_bridge's yaml with the controller's chain and tool offset (the manager's action server)."""
+    cfg = yaml.safe_load(open(os.path.join(
+        get_package_share_directory('trajectory_reference_bridge'), 'config', 'trajectory_reference_bridge.yaml')))
+    trajectory_reference_bridge_overrides(cfg, ct_params[CT_CONTROLLER_NAME]['ros__parameters'])
+    return cfg['trajectory_reference_bridge']['ros__parameters']
 
 
 def _setup(context, *args, **kwargs):
@@ -235,6 +245,12 @@ def _setup(context, *args, **kwargs):
                   output='screen')
     nodes = [control_node, rsp, jsb,
              RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[controller])), viewer]
+    if cartesian:
+        # serves the manager's follow_joint_trajectory action and feeds the controller's reference topics; accepts
+        # and ignores the admittance parameter and target force (no force regulation in this path)
+        nodes.append(Node(package='trajectory_reference_bridge', executable='trajectory_reference_bridge_node',
+                          name='trajectory_reference_bridge', output='screen',
+                          parameters=[_bridge_params(params), robot_description]))
     # the same RViz window as the Gazebo sim (mp_rviz view.launch.py); this sim runs on wall time, so use_sim_time false
     # on by default; skipped (not failed) when no display is available, rviz:=false opts out
     if arg('rviz').lower() in ('1', 'true', 'yes') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
@@ -343,7 +359,8 @@ def generate_launch_description():
         DeclareLaunchArgument('arm_controller', default_value='',
                               description='empty = controller:= decides (unchanged). jtac = controller:=jtac. '
                                           'cartesian_tracking = cartesian_tracking_controller (velocity commands, '
-                                          'reference_pose topic, no follow_joint_trajectory action), opt-in'),
+                                          'reference_pose topic; starts trajectory_reference_bridge, which serves the '
+                                          'follow_joint_trajectory action, no force regulation), opt-in'),
         DeclareLaunchArgument('conditioner', default_value='false',
                               description='start ft_conditioner; with controller:=jtac JTAC then reads '
                                           'the conditioned wrench (sensor ft_sensor_tcp)'),

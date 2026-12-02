@@ -18,6 +18,7 @@
   <exec_depend>mobile_manipulator_description</exec_depend>
   <exec_depend>gravity_core</exec_depend>
   <exec_depend>cartesian_tracking_controller</exec_depend>
+  <exec_depend>trajectory_reference_bridge</exec_depend>
   <exec_depend>xacro</exec_depend>
   <exec_depend>mp_rviz</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>

@@ -32,7 +32,7 @@
 #                                  approach distance, dock tries and the score's minimum coverage (defaults in the script)
 #   MULTI_STAND_COVERAGE_EXTRA     more ros arguments of the coverage demo (-p obstacle_inflation_radius_m:=0.07)
 #   MULTI_STAND_ARM_CONTROLLER=jtac|cartesian_tracking  arm controller (default jtac = unchanged); cartesian_tracking adds arm_controller:=cartesian_tracking to the
-#                                  sim launch and sets the manager's controller_name and follow_action_name (MULTI_STAND_FOLLOW_ACTION overrides the action name); opt-in, not run in a simulator
+#                                  sim launch and starts trajectory_reference_bridge and points the manager's controller_name at it (MULTI_STAND_FOLLOW_ACTION overrides the action name); no force regulation; opt-in, not run in a simulator
 #   MULTI_STAND_LAUNCH_ARGS        more arguments of the sim launch; MULTI_STAND_OUT the output directory (default /tmp/multi_stand_pass)
 #   MULTI_STAND_SCORE_ARGS         extra score_run arguments
 #   MULTI_STAND_DOCK_SEED='[...]'  seed of the dock IK (manager `dock_seed_joint_state`, lift first); the default is a UR10e-on-lift configuration
@@ -63,15 +63,16 @@
 # parameter, written into manager.yaml; unset = the packaged planning.yaml). Needs the cuRobo node: docs/sim_*.md.
 set -u
 # MULTI_STAND_ARM_CONTROLLER=jtac (default) | cartesian_tracking: which arm controller the sim spawns and the manager
-# targets (launch argument arm_controller:=, manager controller_name / follow_action_name). cartesian_tracking is an
-# opt-in, not run in a simulator, and it has no FollowJointTrajectory action: the manager's follow action is
-# MULTI_STAND_FOLLOW_ACTION (default /cartesian_tracking_controller/follow_joint_trajectory), which needs a
-# trajectory-to-reference bridge that does not exist yet; without one the manager cannot execute a stroke.
+# targets (launch argument arm_controller:=). cartesian_tracking is an opt-in, not run in a simulator: the controller has
+# no FollowJointTrajectory action, so the launch also starts trajectory_reference_bridge and the manager's
+# controller_name is that node: its follow_joint_trajectory action (MULTI_STAND_FOLLOW_ACTION overrides the name), its
+# admittance.selected_axes parameter and target_force_n topic, the last two accepted and ignored. There is NO force
+# regulation in this path: contact strokes run position only.
 case "${MULTI_STAND_ARM_CONTROLLER:-jtac}" in
   jtac) ARM_LAUNCH_ARGS=""; ARM_CTL_NAME=combined_arm_lift_controller; ARM_FOLLOW_LINE="" ;;
   cartesian_tracking)
-    ARM_LAUNCH_ARGS="arm_controller:=cartesian_tracking"; ARM_CTL_NAME=cartesian_tracking_controller
-    ARM_FOLLOW_LINE="    follow_action_name: ${MULTI_STAND_FOLLOW_ACTION:-/cartesian_tracking_controller/follow_joint_trajectory}" ;;
+    ARM_LAUNCH_ARGS="arm_controller:=cartesian_tracking"; ARM_CTL_NAME=trajectory_reference_bridge
+    ARM_FOLLOW_LINE="${MULTI_STAND_FOLLOW_ACTION:+    follow_action_name: $MULTI_STAND_FOLLOW_ACTION}" ;;
   *) echo "MULTI_STAND_ARM_CONTROLLER must be jtac or cartesian_tracking" >&2; exit 2 ;;
 esac
 PKG=$(ros2 pkg prefix sim_gazebo)
