@@ -1,0 +1,33 @@
+# Parameters for safety_chain_node when started from a mission launch (safety_chain:=true).
+# NOT a certified safety function. The limits below are placeholders, not a risk-assessment result:
+# lower them at commissioning (ISO/TS 15066). Topics are the ones the repository already publishes.
+# Applied last by the launch file, so they override the launch arguments' defaults.
+safety_chain_node:
+  ros__parameters:
+    # limits: contact wrench above these is a trip (0 disables a check)
+    force_abort_n: 60.0
+    torque_abort_nm: 8.0
+    # watchdog timeouts: no sample this long is a stale stream
+    ft_stale_s: 0.1
+    joint_stale_s: 0.1
+    require_ft: true
+    require_joint_state: true
+    hold_auto_clear: false
+    hold_clear_time_s: 1.0
+    rate_hz: 50.0
+    # existing topics: ft_conditioner output and the controllers' joint states
+    wrench_topic: /ft_conditioner/wrench_conditioned
+    joint_states_topic: /joint_states
+    # e-stop and fault inputs (std_msgs/Bool); publish true to trip
+    estop_topic: /safety_chain/estop
+    controller_fault_topic: /safety_chain/controller_fault
+    # outputs; /safety_chain/state (std_msgs/String, transient_local) is the status topic to observe
+    state_topic: /safety_chain/state
+    arm_stop_topic: /safety_chain/arm_stop
+    cmd_vel_topic: /cmd_vel
+    severity.force_overload: estop
+    severity.torque_overload: estop
+    severity.stale_ft: hold
+    severity.stale_joint_state: estop
+    severity.operator_estop: estop
+    severity.controller_fault: estop

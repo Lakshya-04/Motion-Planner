@@ -2,6 +2,7 @@
 #define COVERAGE_PLANNER__WALL_SCENE_LOADER_HPP_
 
 #include "coverage_planner/core/types.hpp"
+#include "coverage_planner/core/wall_openings.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -30,6 +31,9 @@ struct WallSceneQuery
 {
   WallPlane wall;
   std::vector<ObstacleRegion> obstacles;
+  /// Optional top-level `openings[]` (same `id` / `parent_wall` / `uv_on_wall` shape as obstacles)
+  /// of this wall. Absent key = none. Feed through openingsToObstacles() with a safety margin.
+  std::vector<WallOpening> openings;
   /// Set when `allow_override` let a flatness-threshold violation through instead of throwing;
   /// empty otherwise. Callers should log this loudly even though loading succeeded.
   std::string flatness_warning;

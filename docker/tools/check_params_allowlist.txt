@@ -11,3 +11,7 @@
 # docs/manager_parameters.md, and no yaml key without a declaration (neither package has a ros__parameters yaml).
 # Later extension to stand_navigator, coverage_planner and wall_detector (C++ and Python nodes) found 10
 # undocumented coverage_planner test-script parameters, now in that package's README; still no exceptions.
+
+# safety_monitor declares its severity.<cause> parameters in a loop over the cause enum (safety_chain_node.cpp),
+# which the static scan cannot see; the six keys in config/safety_chain.yaml are declared.
+undeclared safety_monitor severity.*
