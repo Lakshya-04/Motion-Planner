@@ -43,6 +43,9 @@ below use `boustrophedon` through the grid service.
   the grid service with pattern `boustrophedon`, expands passes and lifts poses onto the wall, and
   publishes a `coverage_planner_msgs/CoveragePlan` on `~/coverage_plan`. Nothing in the repo
   subscribes to that topic yet (the manager reads a JSON file).
+  Optional `openings[]` in the scene (doors, windows, holes; rectangles in the wall u/v frame) are
+  blocked in the grid with `opening_margin_m` (default 0.05) added on every side, so strokes split
+  around them (also on the demo node).
 - **`wall_coverage_demo_node`**: one-shot demo of the same flow with RViz topics; optional JSON dump.
 
 Not there: an action interface, tests of the node callbacks (only `test/ros/conversions_test.cpp`), a
