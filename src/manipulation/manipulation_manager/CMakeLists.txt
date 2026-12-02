@@ -290,6 +290,12 @@ if(BUILD_TESTING)
     target_link_libraries(coverage_task_test ${PROJECT_NAME}_core core_types::core_types)
   endif()
 
+  ament_add_gtest(safety_gate_test test/safety_gate_test.cpp)
+  if(TARGET safety_gate_test)
+    target_include_directories(safety_gate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_features(safety_gate_test PRIVATE cxx_std_17)
+  endif()
+
   ament_add_gtest(tool_mode_test test/tool_mode_test.cpp)
   if(TARGET tool_mode_test)
     target_include_directories(tool_mode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

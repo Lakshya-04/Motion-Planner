@@ -154,6 +154,16 @@ A strip normally ends with unload, retract, dock and approach, so the tool leave
 
 Any refusal (not adjacent, other plane, IK chain broken), failed or short connector move falls back to the normal unload, retract and approach of that column; the run message ends with `contact connectors: N used, M fell back to retract/approach (last: reason)`. The last column of a stand always retracts. The check that nothing is between the strips is the Cartesian planner's own collision check of the connector move (the wall itself is excluded as for any contact segment); there is no separate obstacle test. Not run in a simulator yet, see the pull request.
 
+## Safety chain state
+
+Opt-in observer of `/safety_chain/state` (`std_msgs/String`, latched, from `safety_chain_node`, see [safety_chain.md](safety_chain.md)). Off by default: nothing is subscribed and the behaviour is unchanged. The decision is the ROS-free `core/safety_gate.hpp` (9 host gtests). `ESTOP` aborts the `execute_coverage` task at once (motion cancelled like an action cancel, cleanup as for a cancel) and the result message names the cause; the latch is released only at the start of the next task, which aborts again if `ESTOP` is still the latched state. `HOLD` pauses the mission at the next segment boundary (the same place the `pause` mission command takes effect) and waits for `OK`; after `safety_hold_timeout_s` it aborts. A message that is not `OK`, `HOLD ...` or `ESTOP ...` is treated as `HOLD`. Limits: a `HOLD` does not stop a stroke already under way (the manager has no mid-stroke pause; the stop itself is the chain's `arm_stop` output, which the controller does not consume yet), and until the first message arrives the state is taken as `OK`. Node code not compiled here (no MoveIt), not run. Not a certified safety function.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `safety_chain_enabled` | false | Subscribe to the chain state and apply the rules above. |
+| `safety_chain_state_topic` | `/safety_chain/state` | State topic (`transient_local`, depth 1). |
+| `safety_hold_timeout_s` | 30.0 | Longest wait in `HOLD` before the task aborts; `<= 0` aborts at once on `HOLD`. |
+
 ## Controller and frame names (what is parameterised, what is not)
 
 Naming follows the ros2_control convention: every controller is a node, and its `follow_joint_trajectory` action and its topics sit under the controller's name (the helper is the manager core header for controller names, gtested on the host).

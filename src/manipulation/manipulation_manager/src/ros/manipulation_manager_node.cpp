@@ -85,6 +85,7 @@
 #include "manipulation_manager/core/serpentine.hpp"
 #include "manipulation_manager/core/stand_gate.hpp"
 #include "manipulation_manager/core/wall_dock_gate.hpp"
+#include "manipulation_manager/core/safety_gate.hpp"
 #include "manipulation_manager/core/tool_mode.hpp"
 #include "manipulation_manager/core/joint_names.hpp"
 #include "manipulation_manager/core/travel_pose.hpp"
@@ -406,6 +407,23 @@ public:
     valve_pub_ = this->create_publisher<std_msgs::msg::Bool>(
       this->declare_parameter<std::string>("valve_topic", "/tool/valve"),
       rclcpp::QoS(10).reliable().transient_local());
+
+    // Safety chain state (std_msgs/String, latched, from safety_chain_node). Off by default: nothing is subscribed.
+    // On: HOLD pauses the mission at the next segment boundary and waits at most safety_hold_timeout_s, ESTOP
+    // aborts the task with the cause in the result message.
+    safety_chain_enabled_ = this->declare_parameter<bool>("safety_chain_enabled", false);
+    safety_state_topic_ = this->declare_parameter<std::string>("safety_chain_state_topic", "/safety_chain/state");
+    safety_gate_ = SafetyGate(this->declare_parameter<double>("safety_hold_timeout_s", 30.0));
+    if (safety_chain_enabled_) {
+      safety_sub_ = this->create_subscription<std_msgs::msg::String>(
+        safety_state_topic_, rclcpp::QoS(1).reliable().transient_local(),
+        [this](const std_msgs::msg::String::SharedPtr msg) {
+          safety_state_ = parseSafetyState(msg->data);
+          if (busy_ && safety_state_.level == SafetyLevel::kEstop) {
+            checkSafety();   // abort now, not at the next boundary
+          }
+        });
+    }
 
     // Base stance check against the reachability planner: "off" (default), "warn" (log and go on)
     // or "enforce" (do not run the plan from a stance the planner says cannot reach it).
@@ -867,6 +885,41 @@ private:
 
   bool stop() const {return cancel_requested_ || !rclcpp::ok();}
 
+  /// Safety chain gate. Returns true when the task may go on. ESTOP, or HOLD past its timeout, cancels the task
+  /// like an action cancel (flags only, the task cleans up itself) and keeps the reason for the result.
+  bool checkSafety()
+  {
+    if (!safety_chain_enabled_) {
+      return true;
+    }
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const SafetyDecision d = safety_gate_.decide(safety_state_, now);
+    if (d.action == SafetyAction::kAbort) {
+      if (!cancel_requested_) {
+        RCLCPP_ERROR(this->get_logger(), "task aborted: %s", d.reason.c_str());
+        safety_abort_reason_ = d.reason;
+        cancel_requested_ = true;
+        execution_adapter_->cancelCurrent();
+        cancelNavigation();
+      }
+      return false;
+    }
+    return d.action == SafetyAction::kProceed;
+  }
+
+  /// At a segment boundary: waits while the chain says HOLD (bounded by safety_hold_timeout_s inside the gate).
+  void waitWhileSafetyHold()
+  {
+    bool logged = false;
+    while (!stop() && !checkSafety()) {
+      if (!logged) {
+        RCLCPP_WARN(this->get_logger(), "paused: safety chain HOLD, waiting for OK");
+        logged = true;
+      }
+      waitFor(0.2);
+    }
+  }
+
   /// Spins the node for `seconds` (so a cancel is heard); false when stopped early.
   bool waitFor(double seconds, bool honour_cancel = true)
   {
@@ -1016,6 +1069,9 @@ private:
   {
     TaskResult out;
     cancel_requested_ = false;
+    safety_abort_reason_.clear();
+    safety_gate_.reset();
+    checkSafety();   // an ESTOP already latched on the topic ends the task before it starts
     execution_adapter_->setCancelled(false);
     peak_force_ = -1.0;
     tracking_peak_ = false;
@@ -1199,7 +1255,7 @@ private:
     if (machine.state() == TaskState::kCanceled) {
       abortCleanup();
       out.canceled = true;
-      out.message = "canceled";
+      out.message = safety_abort_reason_.empty() ? "canceled" : "aborted: " + safety_abort_reason_;
     } else {
       setValve(false);
       if (out.message.empty()) {
@@ -2537,6 +2593,7 @@ private:
     while (mission_fsm_.atBoundary() && !stop()) {
       waitFor(0.2);
     }
+    waitWhileSafetyHold();
     if (stop()) {
       return ColumnOutcome::kFailed;
     }
@@ -3390,6 +3447,12 @@ private:
   std::shared_ptr<GoalHandle> pending_goal_;
   bool busy_{false};
   bool cancel_requested_{false};
+  bool safety_chain_enabled_{false};
+  std::string safety_state_topic_;
+  SafetyGate safety_gate_;
+  SafetyState safety_state_;   ///< latest parsed /safety_chain/state; OK until a message arrives
+  std::string safety_abort_reason_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr safety_sub_;
   bool admittance_engaged_{false};
   bool tracking_peak_{false};
   double peak_force_{-1.0};
