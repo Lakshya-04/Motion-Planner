@@ -88,12 +88,23 @@ The MuJoCo tall-wall run above, drawn from the recorded joint states with `rende
 with the contact force trace and a close-up of the tool (the gif is a smaller copy, 560 px wide at 6 fps; [mp4](docs/media/latest_mujoco_tall.mp4)). How the media is made:
 [docs/sim_mujoco.md](docs/sim_mujoco.md#rendering-photos-and-videos). There is no video of the Gazebo run (no film was recorded for it).
 
+Later runs, measured on the maintainer's machine (2 to 3 runs each, so small samples):
+
+- **Gazebo, one wall, after the wall-face planning-scene fix (#308):** 3 runs, each 10 of 10 columns, 8 contact connectors, 0 fallbacks.
+  Peak contact force 67.2 N, 42.0 N and 62.1 N. Before the fix the same scene had 3 spikes up to 8.4 kN, then 1 spike of 2.1 kN.
+- **MuJoCo, two-wall tall pass at 2 cm/s, on main after the lift carriage plate fix (#311):** 10 of 10 columns, 8 connectors, 0 fallbacks and
+  0 arm-lift collision truncations in 2 runs (peaks 34.1 N and 270.9 N). The 270.9 N run ran on a heavily loaded host, with about 1000
+  controller-loop overrun lines and 6 admittance divergence resets. Before the fix one run had 42 truncations and 3 failed columns.
+
 What is not good yet:
 
 - **Force spikes in serpentine mode.** The tall-wall run peaked at 307 N (the old column mode peaked at 21.1 N at the same speed), mostly
   mid-stroke, with 55 "Cartesian offset diverged" resets in the simulator log. The cause is open.
 - **Gazebo contact quality.** `run.csv` peaks at 8367 N in single samples (p99 174 N), while the manager's own filtered feedback peak is much
   lower; the two disagree and this is under investigation. Columns finish, but the force is not under control there.
+- **Force spikes track host load.** Spikes of 275 to 300 N correlate with controller-loop overruns on a loaded host (loop cycles of 25 to 36 ms
+  against 10 ms nominal). #306 caps the admittance integration step at 15 ms. An opt-in reset to the measured contact is in review (#318) and
+  is untested in a simulator; an offline model (not a simulation) gives 132 N down to 12.8 N for a forced reset.
 - **Nothing on hardware.** All of this is simulation. The TCP-speed median is below the target in the MuJoCo runs, and the mean sits well below the median
   (windows near standstill at column ends, turns and force dips), so the speed is kept in the median, not at every sample
   ([docs/tcp_speed.md](docs/tcp_speed.md)).
@@ -141,6 +152,7 @@ Sources: `src/simulation/sim_mujoco/scripts/`, `src/simulation/sim_gazebo/script
 - Wall coverage planning from a scene file: `ros2 launch coverage_planner wall_coverage_demo.launch.py`
 - Reachability map building and stand planning (`rm4d_tool`, `reachability_node`): [docs/reachability.md](docs/reachability.md)
 - The simulated wall passes above, and the smoke and contact tests of each simulator. Base navigation is a straight-line stand-in on ground-truth odometry, and the two-stand passes use a pre-baked wall rather than live perception: [docs/navigation_and_perception.md](docs/navigation_and_perception.md) says what is real and what is not
+- Recently merged: wall openings excluded from strokes (#312), an opt-in safety chain launch (#317), base drive modes (#262), `ros2_control` drive controller selection per base (#314), a prior-map input (#303) and a platform catalogue (#297)
 - A two-stand pass with cuRobo as the free-space planner: [docs/sim_mujoco.md](docs/sim_mujoco.md#running-a-pass-with-curobo-as-the-planner)
 
 ## Documentation
