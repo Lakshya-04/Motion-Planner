@@ -152,6 +152,7 @@
 #include "std_msgs/msg/float64.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 #include "trajectory_msgs/msg/joint_trajectory.hpp"
+#include "compliant_trajectory_controller/integration_period.hpp"
 
 namespace compliant_trajectory_controller
 {
@@ -310,7 +311,7 @@ private:
   // -- redundancy weighting: per-joint Per-joint redundancy weighting -- see this class's own header doc. --
   /// Longest step (s) the admittance integrator and the force limiter take in one cycle; 0 = no cap. See
   /// integration_period.hpp.
-  double max_integration_period_s_{0.0};
+  double max_integration_period_s_{kDefaultMaxIntegrationPeriodS};
   bool enable_redundancy_weighting_{false};
   std::vector<double> redundancy_weights_;
   /// A SEPARATE instance from admittance_rule_'s own internal kinematics_ (private, not exposed)

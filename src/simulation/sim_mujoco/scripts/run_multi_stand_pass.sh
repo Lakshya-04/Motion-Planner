@@ -24,6 +24,7 @@
 #   MULTI_STAND_SPEED / _SWATH / _OVERLAP / _TOOL_YAW / _TARGET / _PRESS / _STANDOFF / _APPROACH_EXTRA / _DOCK_ATTEMPTS / _MIN_COVERAGE
 #                                  the stroke speed, swath and overlap of the plan, tool yaw, target force, press depth, dock standoff and
 #                                  approach distance, dock tries and the score's minimum coverage (defaults in the script)
+#   MULTI_STAND_COVERAGE_JSON      run this coverage plan (e.g. a touch-up plan) instead of planning one; the wall stays the scenario's
 #   MULTI_STAND_COVERAGE_EXTRA     more ros arguments of the coverage demo (-p obstacle_inflation_radius_m:=0.07)
 #   MULTI_STAND_LAUNCH_ARGS        more arguments of the sim launch; MULTI_STAND_OUT the output directory (default /tmp/multi_stand_pass)
 #   MULTI_STAND_SCORE_ARGS         extra score_run arguments
@@ -222,16 +223,23 @@ if [ "${MULTI_STAND_PERCEPTION:-0}" = 1 ]; then
 fi
 
 # 1. coverage plan for the wall's contact region, in the world frame
-rm -f "$COV"
-sleep 3
-timeout 120 ros2 run coverage_planner wall_coverage_demo_node --ros-args \
-  -p wall_scene_json:=$PLAN_SCENE -p output_json:=$COV \
-  -p orientation_format:=quaternion -p tool_frame_yaw_deg:=${MULTI_STAND_TOOL_YAW:-$MP_TOOL_YAW} \
-  -p swath_m:=${MULTI_STAND_SWATH:-0.14} -p overlap_pct:=${MULTI_STAND_OVERLAP:-15.0} -p double_pass:=${MULTI_STAND_DOUBLE_PASS:-false} ${MULTI_STAND_COVERAGE_EXTRA:-} > "$OUT/coverage_demo.log" 2>&1 &
-DEMO=$!
-for _ in $(seq 100); do [ -s "$COV" ] && break; sleep 0.5; done
-kill -INT $DEMO 2>/dev/null
-if [ ! -s "$COV" ]; then echo "no coverage plan produced (see $OUT/coverage_demo.log)"; exit 3; fi
+# MULTI_STAND_COVERAGE_JSON=/abs/plan.json: run this plan instead of planning one (a touch-up plan from
+# sim_overlay/scripts/touch_up_plan.py --plan <the pass's coverage_output.json>, same wall, same frame and tool orientation)
+if [ -n "${MULTI_STAND_COVERAGE_JSON:-}" ]; then
+  cp "$MULTI_STAND_COVERAGE_JSON" "$COV" || exit 3
+  echo "coverage plan taken from $MULTI_STAND_COVERAGE_JSON"
+else
+  rm -f "$COV"
+  sleep 3
+  timeout 120 ros2 run coverage_planner wall_coverage_demo_node --ros-args \
+    -p wall_scene_json:=$PLAN_SCENE -p output_json:=$COV \
+    -p orientation_format:=quaternion -p tool_frame_yaw_deg:=${MULTI_STAND_TOOL_YAW:-$MP_TOOL_YAW} \
+    -p swath_m:=${MULTI_STAND_SWATH:-0.14} -p overlap_pct:=${MULTI_STAND_OVERLAP:-15.0} -p double_pass:=${MULTI_STAND_DOUBLE_PASS:-false} ${MULTI_STAND_COVERAGE_EXTRA:-} > "$OUT/coverage_demo.log" 2>&1 &
+  DEMO=$!
+  for _ in $(seq 100); do [ -s "$COV" ] && break; sleep 0.5; done
+  kill -INT $DEMO 2>/dev/null
+  if [ ! -s "$COV" ]; then echo "no coverage plan produced (see $OUT/coverage_demo.log)"; exit 3; fi
+fi
 
 # 2. manager parameters: an action server, the plan stays in odom
 # MANAGER_PASS_CUROBO_WORLD=1: every stand arrival also pushes the wall into the cuRobo node's world, posed from TF

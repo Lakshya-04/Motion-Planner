@@ -157,6 +157,10 @@ Default `false`: nothing is added. With `true` the description gets `lidar_link`
 sensor on the front face of the base returns `inf` on every ray, so the robot does not hit itself at that mount. No dropout option
 here, and gz prints a harmless warning that `gz_frame_id` is not in the SDF schema (the same as for the depth camera).
 
+`platform:=<profile or base name>` fills the lidar and depth arguments and the two link / frame names (`gz_lidar_frame`,
+`gz_depth_frame` in the xacro) from that platform's `sensors:` suite; arguments you pass still win. See
+[base_catalog.md](base_catalog.md#feeding-a-suite-to-the-simulators).
+
 `scripts/run_lidar_stop.sh` is the obstacle-stop check: empty world, a 0.3 x 0.6 x 0.6 m box with its face at x = 1.45 m, the base sent 3 m
 ahead through `navigate_to_stand` with `obstacle_scan_topic:=/scan` (`LIDAR_STOP_LIDAR=0` leaves the lidar and the topic off).
 Results are in the changelog. Without the lidar the base hits the box, gz pushes it back and the navigator ends with `NAVIGATION_STUCK`.
@@ -393,6 +397,16 @@ checks that the header and the variables the script reads agree in both): `MULTI
 `MULTI_STAND_DOCK_IK_CONTINUITY=true`), `MULTI_STAND_MIN_CLEARANCE` (reachability node `stand_min_clearance_m`, 0 = off),
 `MULTI_STAND_COVERAGE_EXTRA`, `MULTI_STAND_TOOL_YAW`. Both scripts end with one line `multi_stand knobs: sim=... patch_z=... double_pass=...`
 so a run's output says which knobs it used.
+
+Whole wall in MoveIt's scene: `MULTI_STAND_FULL_WALL_SCENE` (default 1; 0 = the old patch-only scene). `shift_wall_scene.py` also writes
+`walls_scene.pcd`, the Gazebo world wall's whole face (the shifted / widened / tall `smoke_wall_scene.json` extent: y over the full wall width, z 0 to
+the top, 2 m stock or `hi + 0.3` m for `MULTI_STAND_PATCH_Z`) on the tool's contact plane x = 0.98 with a 0.01 m grid (the octomap resolution; a
+coarser grid leaves gaps), and the manager's stand-arrival `world_model_loader_node` and the first scene load use it. Reason (run files,
+`gazebo-final-onewall`, `gazebo-onewall-main1`, `w1-gz-onewall-names`): the planning scene only knew `walls.pcd`, the contact patch (y 0.25..1.25, z
+0.95..1.35), so OMPL free-space approaches to the first column of every stand swung the tool (z about 2.07, x 1.06) through wall MoveIt did not know
+and dragged it down to the dock: 1.2 to 18 kN peaks. `walls.pcd` (coverage planner observed mask, reachability, scoring) and the cuRobo world
+(box limit) are unchanged. The same idea as MuJoCo's `walls_sim.pcd` (`sim_mujoco/scripts/shift_wall_scene.py`, `sim_wall_pcd`), without its curtain.
+Offline tests only (`test_wall_scene_pcd.py`); NOT run in Gazebo. The cloud is at x 0.98, the world face is at 0.915 (the tool's contact plane, as the patch).
 
 Tall wall: `MULTI_STAND_PATCH_Z="0.6,2.0"` moves the patch (coverage scene, `walls.pcd`, the manager's `coverage_z_min_m`/`_max_m`, the
 recorder's wall band) and makes the sim wall `hi + 0.3` m high (`shift_wall_scene.py`, argument 6; the stock wall is 2 m and the world
@@ -811,3 +825,4 @@ wait for the arm instead of rejecting a pose it is still approaching.
 
 `w1-gz-onewall-gain2` (plain wall, position gain 2, 10/10 columns): 36 samples above 500 N, peak 4175 N. The contact points confirm a real impact (at the peak: 1 pair, 4 points, largest point 3320 N, sum 6529 N), and the tool did not move during the burst. Sim time was aligned to the manager's segment log through the `docked_wall_column_4` pose (tcp 0.998 0.748 1.009 at run.csv t=79.5). Samples above 300 N by phase: `dock` of column 4 (32 samples, the 4175 N peak: the dock move brings the tool to the wall at about 0.2 m/s and the tip arrives at x 0.993 against a wall at 0.98), `approach` of column 4 (105 samples, peak 1007 N at z 2.1) and `approach` of column 0 (475 samples, peak 756 N). Forces during an approach are a contact in free space, so something other than the wall is touched there; the new `others` column names it in the next run. Not yet explained: why the approach of column 0 touches anything.
 
+`GZ_PASS_JOINT_LOG=1` in `run_multi_stand_pass.sh` records the joint positions (`/joint_states`, about 10 Hz) to `joint_track.csv` (`scripts/joint_track_log.py`; columns: time, then one position per joint). Use it when the arm stops short of a commanded pose or a force spike needs the joint motion next to it. The controller publishes no controller_state topic, which is why the recorder reads `/joint_states`.
