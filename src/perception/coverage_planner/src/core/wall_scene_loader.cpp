@@ -123,6 +123,23 @@ WallSceneQuery loadWallScene(
     }
   }
 
+  if (scene.contains("openings")) {
+    for (const auto & node : scene.at("openings")) {
+      if (node.at("parent_wall").get<uint32_t>() != wall_id) {
+        continue;
+      }
+      const auto parsed = parseObstacle(node);
+      WallOpening opening;
+      opening.id = parsed.id;
+      opening.parent_wall = parsed.parent_wall;
+      opening.u_min = parsed.u_min;
+      opening.u_max = parsed.u_max;
+      opening.v_min = parsed.v_min;
+      opening.v_max = parsed.v_max;
+      result.openings.push_back(opening);
+    }
+  }
+
   return result;
 }
 

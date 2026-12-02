@@ -39,6 +39,7 @@ WallCoverageServiceNode::WallCoverageServiceNode(const rclcpp::NodeOptions & opt
   this->declare_parameter<bool>("allow_flatness_override", false);
   this->declare_parameter<bool>("add_strip_connectors", false);
   this->declare_parameter<bool>("allow_unknown", false);
+  this->declare_parameter<double>("opening_margin_m", 0.05);
 
   // Tool profile: tool_profiles_file + tool_name select it, optional params override fields.
   tool_profile_ = loadToolCoverageProfileFromParams(*this);
@@ -128,8 +129,14 @@ void WallCoverageServiceNode::requestCoveragePath()
   const auto observed_mask =
     loadWallObservedMask(walls_pcd_path, wall_id, wall_, grid_width, grid_height, resolution);
 
+  // Openings (doors, windows, holes) are excluded like flush obstacles, with a safety margin.
+  auto obstacles = scene.obstacles;
+  const auto opening_obstacles = openingsToObstacles(
+    wall_, scene.openings, this->get_parameter("opening_margin_m").as_double());
+  obstacles.insert(obstacles.end(), opening_obstacles.begin(), opening_obstacles.end());
+
   const auto grid = rasterizeWallCoverageGrid(
-    wall_, scene.obstacles, tool_profile.coverage, resolution, wall_.pose.header.frame_id,
+    wall_, obstacles, tool_profile.coverage, resolution, wall_.pose.header.frame_id,
     observed_mask);
 
   auto request = std::make_shared<GenerateCoveragePath::Request>();
