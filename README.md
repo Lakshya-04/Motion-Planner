@@ -15,9 +15,9 @@ The per-area checklist, with evidence for every item, is [docs/ROADMAP.md](docs/
   By default each seam is covered once (`serpentine_columns`) and neighbouring strips are joined by a connector that stays in contact
   (`contact_connectors`, `chain_columns`). Results, with failures, are under [Latest runs](#latest-runs): 10 of 10 columns in a tall-wall
   MuJoCo run and a one-wall Gazebo run, connectors used 8 of 8 times.
-- **Not good yet:** contact force. The MuJoCo tall-wall run peaked at 307 N (the previous column mode: 21 N at the same speed) with
-  repeated "Cartesian offset diverged" resets in the compliant controller, and the Gazebo run has single-sample peaks in the kN range
-  while the manager's filtered feedback stays near 100 N. Both are under investigation, one run each so far.
+- **Not good yet:** contact force. The earlier MuJoCo tall-wall run peaked at 307 N (the previous column mode: 21 N at the same speed) with
+  repeated "Cartesian offset diverged" resets in the compliant controller; later runs show that these spikes follow controller-loop overruns on a
+  loaded host (see below). The Gazebo kN peaks were approach collisions with a wall the planner did not see; after #308 three runs peaked at 42 to 67 N.
 - **Free-space planning:** OMPL by default; cuRobo and VAMP are wired as opt-in backends. cuRobo completed two-stand MuJoCo passes but
   needs 12 to 16 s per plan on the 4 GB laptop GPU and has no low-lift stow plan ([docs/curobo_v2_notes.md](docs/curobo_v2_notes.md));
   the cuRobo-vs-MoveIt table has not been produced.
@@ -62,14 +62,14 @@ docker compose -f docker/compose.yaml run --rm dev      # interactive shell, rep
 Inside a shell: `docker/build.sh test` builds the workspace and prints the test summary. GPU targets
 (`gpu`, `full`: cuRobo v2, VAMP) and the simulator images are described in [docs/docker.md](docs/docker.md).
 Building outside Docker needs ROS 2, MoveIt 2, `ros2_control` and the packages in `docker/apt-extra.txt`.
-The last full run recorded in the roadmap: 736 colcon tests in 26 packages, no failures. There is
+The last full run recorded in the roadmap: 736 colcon tests in 26 packages, no failures.
 CI runs the build, the colcon tests and the repository checks on free GitHub-hosted runners
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)). It does not run simulators, GPU planners or hardware; those
 are run locally, and [CONTRIBUTING.md](CONTRIBUTING.md) lists every check.
 
 ## Latest runs
 
-Two-stand wall passes (`run_multi_stand_pass.sh`) on current main with the defaults of #292: `serpentine_columns`, `chain_columns` and
+Two-stand wall passes (`run_multi_stand_pass.sh`) on main with the defaults of #292, before the Gazebo wall-face fix (#308) and the lift plate fix (#311), so the Gazebo kN peaks and the MuJoCo 307 N below are the earlier state; the later runs are listed after the table: `serpentine_columns`, `chain_columns` and
 `contact_connectors` on (one pass per strip, strips joined by connectors that stay in contact), `contact_wiper` one pass, tool speed
 0.01 m/s. Recorded 2026-11-26/27, one run each, not repeated, so no spread is claimed. Peak and p99 are over every `run.csv` force sample
 (the scorer's `score_run`); the speed is the median over contact windows (force above 3 N, chord over at least 0.5 s, target 0.01 m/s,
