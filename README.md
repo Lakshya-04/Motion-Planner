@@ -15,9 +15,9 @@ The per-area checklist, with evidence for every item, is [docs/ROADMAP.md](docs/
   By default each seam is covered once (`serpentine_columns`) and neighbouring strips are joined by a connector that stays in contact
   (`contact_connectors`, `chain_columns`). Results, with failures, are under [Latest runs](#latest-runs): 10 of 10 columns in a tall-wall
   MuJoCo run and a one-wall Gazebo run, connectors used 8 of 8 times.
-- **Not good yet:** contact force. The MuJoCo tall-wall run peaked at 307 N (the previous column mode: 21 N at the same speed) with
-  repeated "Cartesian offset diverged" resets in the compliant controller, and the Gazebo run has single-sample peaks in the kN range
-  while the manager's filtered feedback stays near 100 N. Both are under investigation, one run each so far.
+- **Not good yet:** contact force. The earlier MuJoCo tall-wall run peaked at 307 N (the previous column mode: 21 N at the same speed) with
+  repeated "Cartesian offset diverged" resets in the compliant controller; later runs show that these spikes follow controller-loop overruns on a
+  loaded host (see below). The Gazebo kN peaks were approach collisions with a wall the planner did not see; after #308 three runs peaked at 42 to 67 N.
 - **Free-space planning:** OMPL by default; cuRobo and VAMP are wired as opt-in backends. cuRobo completed two-stand MuJoCo passes but
   needs 12 to 16 s per plan on the 4 GB laptop GPU and has no low-lift stow plan ([docs/curobo_v2_notes.md](docs/curobo_v2_notes.md));
   the cuRobo-vs-MoveIt table has not been produced.
@@ -62,14 +62,14 @@ docker compose -f docker/compose.yaml run --rm dev      # interactive shell, rep
 Inside a shell: `docker/build.sh test` builds the workspace and prints the test summary. GPU targets
 (`gpu`, `full`: cuRobo v2, VAMP) and the simulator images are described in [docs/docker.md](docs/docker.md).
 Building outside Docker needs ROS 2, MoveIt 2, `ros2_control` and the packages in `docker/apt-extra.txt`.
-The last full run recorded in the roadmap: 736 colcon tests in 26 packages, no failures. There is
+The last full run recorded in the roadmap: 736 colcon tests in 26 packages, no failures.
 CI runs the build, the colcon tests and the repository checks on free GitHub-hosted runners
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)). It does not run simulators, GPU planners or hardware; those
 are run locally, and [CONTRIBUTING.md](CONTRIBUTING.md) lists every check.
 
 ## Latest runs
 
-Two-stand wall passes (`run_multi_stand_pass.sh`) on current main with the defaults of #292: `serpentine_columns`, `chain_columns` and
+Two-stand wall passes (`run_multi_stand_pass.sh`) on main with the defaults of #292, before the Gazebo wall-face fix (#308) and the lift plate fix (#311), so the Gazebo kN peaks and the MuJoCo 307 N below are the earlier state; the later runs are listed after the table: `serpentine_columns`, `chain_columns` and
 `contact_connectors` on (one pass per strip, strips joined by connectors that stay in contact), `contact_wiper` one pass, tool speed
 0.01 m/s. Recorded 2026-11-26/27, one run each, not repeated, so no spread is claimed. Peak and p99 are over every `run.csv` force sample
 (the scorer's `score_run`); the speed is the median over contact windows (force above 3 N, chord over at least 0.5 s, target 0.01 m/s,
@@ -88,12 +88,23 @@ The MuJoCo tall-wall run above, drawn from the recorded joint states with `rende
 with the contact force trace and a close-up of the tool (the gif is a smaller copy, 560 px wide at 6 fps; [mp4](docs/media/latest_mujoco_tall.mp4)). How the media is made:
 [docs/sim_mujoco.md](docs/sim_mujoco.md#rendering-photos-and-videos). There is no video of the Gazebo run (no film was recorded for it).
 
+Later runs, measured on the maintainer's machine (2 to 3 runs each, so small samples):
+
+- **Gazebo, one wall, after the wall-face planning-scene fix (#308):** 3 runs, each 10 of 10 columns, 8 contact connectors, 0 fallbacks.
+  Peak contact force 67.2 N, 42.0 N and 62.1 N. Before the fix the same scene had 3 spikes up to 8.4 kN, then 1 spike of 2.1 kN.
+- **MuJoCo, two-wall tall pass at 2 cm/s, on main after the lift carriage plate fix (#311):** 10 of 10 columns, 8 connectors, 0 fallbacks and
+  0 arm-lift collision truncations in 2 runs (peaks 34.1 N and 270.9 N). The 270.9 N run ran on a heavily loaded host, with about 1000
+  controller-loop overrun lines and 6 admittance divergence resets. Before the fix one run had 42 truncations and 3 failed columns.
+
 What is not good yet:
 
 - **Force spikes in serpentine mode.** The tall-wall run peaked at 307 N (the old column mode peaked at 21.1 N at the same speed), mostly
   mid-stroke, with 55 "Cartesian offset diverged" resets in the simulator log. The cause is open.
 - **Gazebo contact quality.** `run.csv` peaks at 8367 N in single samples (p99 174 N), while the manager's own filtered feedback peak is much
   lower; the two disagree and this is under investigation. Columns finish, but the force is not under control there.
+- **Force spikes track host load.** Spikes of 275 to 300 N correlate with controller-loop overruns on a loaded host (loop cycles of 25 to 36 ms
+  against 10 ms nominal). #306 caps the admittance integration step at 15 ms. An opt-in reset to the measured contact is in review (#318) and
+  is untested in a simulator; an offline model (not a simulation) gives 132 N down to 12.8 N for a forced reset.
 - **Nothing on hardware.** All of this is simulation. The TCP-speed median is below the target in the MuJoCo runs, and the mean sits well below the median
   (windows near standstill at column ends, turns and force dips), so the speed is kept in the median, not at every sample
   ([docs/tcp_speed.md](docs/tcp_speed.md)).
@@ -141,6 +152,7 @@ Sources: `src/simulation/sim_mujoco/scripts/`, `src/simulation/sim_gazebo/script
 - Wall coverage planning from a scene file: `ros2 launch coverage_planner wall_coverage_demo.launch.py`
 - Reachability map building and stand planning (`rm4d_tool`, `reachability_node`): [docs/reachability.md](docs/reachability.md)
 - The simulated wall passes above, and the smoke and contact tests of each simulator. Base navigation is a straight-line stand-in on ground-truth odometry, and the two-stand passes use a pre-baked wall rather than live perception: [docs/navigation_and_perception.md](docs/navigation_and_perception.md) says what is real and what is not
+- Recently merged: wall openings excluded from strokes (#312), an opt-in safety chain launch (#317), base drive modes (#262), `ros2_control` drive controller selection per base (#314), a prior-map input (#303) and a platform catalogue (#297)
 - A two-stand pass with cuRobo as the free-space planner: [docs/sim_mujoco.md](docs/sim_mujoco.md#running-a-pass-with-curobo-as-the-planner)
 
 ## Documentation
