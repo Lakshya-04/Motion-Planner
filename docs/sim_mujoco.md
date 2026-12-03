@@ -112,8 +112,13 @@ whatever stiffness the wall and the velocity loop give. A force path needs a for
 not done: a wrench or force-error input that adds a normal-axis twist, or an admittance stage ahead of
 `reference_pose`). What is wired and checked on the host: the launch argument, the controller and bridge config (the bridge gets the
 controller's chain and tool offset), the spawn, the manager names, and the bridge's ROS-free core (13 gtests: sampling, tool
-pose and twist against the Jacobian, tolerance, timeout, cancel). Not run in a simulator, and the bridge node itself was not compiled or run
-(no ROS on the build host); the plugin's per-joint command mode (below) is compiled only in CI and untested in a simulator.
+pose and twist against the Jacobian, tolerance, timeout, cancel). One MuJoCo two-stand run (two tall panels, 0.02 m/s, viewer and RViz off, one run only, with the bridge tracking gate, the plugin's per-joint
+command mode and the solver's joint limit re-solve all merged) completed: coverage 100 % on both stands (columns 4 to 9, then 0 to 3), no
+failed segments, 38 bridge goals reached, 2 ended on tolerance and 1 on the wall time cap (retried by the manager), 0 controller overruns,
+0 divergence resets. Contact force was not regulated: CSV peak 121 N, about half of all samples above 30 N. `stow` planning failed 6 times
+(a planning problem also seen in Gazebo runs). The earlier failures in this path were three separate causes, each fixed: the plugin never
+integrated a velocity command into its position target, the bridge ran the trajectory ahead of the arm, and the solver zeroed a joint at its
+limit without re-solving.
 
 Command mode. The controller claims only `<joint>/velocity`. In the MuJoCo plugin a joint claimed on velocity and not on position
 is in velocity mode: its position set point is advanced by `velocity * dt` each control cycle (like the planar base) and starts

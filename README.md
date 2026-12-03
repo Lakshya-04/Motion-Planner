@@ -109,6 +109,9 @@ What is not good yet:
   100 % coverage (32.6 N peak, 0 resets). The 30 % run did not reproduce, so it is not attributed to the flag, and with the GUI off this scenario
   barely diverges, so the flag was not exercised in the repeat. It stays off by default and is untested where it matters. The same scenario
   run with the viewer and RViz open earlier peaked at 221 to 343 N, so the display processes were a large part of the host load.
+- **Cartesian tracking path (opt-in).** `arm_controller:=cartesian_tracking` completed one MuJoCo two-stand run (viewer and RViz off, n=1): coverage
+  100 %, no failed segments, but no force regulation on this path (CSV peak 121 N, about half of the samples above 30 N), so it shows that the
+  motion path works, not contact quality. Details in [docs/sim_mujoco.md](docs/sim_mujoco.md).
 - **Nothing on hardware.** All of this is simulation. The TCP-speed median is below the target in the MuJoCo runs, and the mean sits well below the median
   (windows near standstill at column ends, turns and force dips), so the speed is kept in the median, not at every sample
   ([docs/tcp_speed.md](docs/tcp_speed.md)).
