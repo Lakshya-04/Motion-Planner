@@ -18,3 +18,7 @@ controller_manager:
     # the JTAC controller keeps the name the existing demos and MoveIt configs use
     combined_arm_lift_controller:
       type: compliant_trajectory_controller/JtacController
+
+    # opt-in (arm_controller:=cartesian_tracking in sim.launch.py): velocity commands from a reference pose
+    cartesian_tracking_controller:
+      type: cartesian_tracking_controller/CartesianTrackingController

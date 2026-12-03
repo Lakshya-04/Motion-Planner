@@ -1,4 +1,6 @@
-# Example only; not loaded by any launch file yet.
+# Defaults for the demo robot. sim_mujoco (`arm_controller:=cartesian_tracking`) and sim_gazebo
+# (`arm_controller:=cartesian_tracking`) load this file and override joints, kinematics.base, kinematics.tip,
+# tool.xyz and tool.rpy from the robot profile. Not started by default.
 cartesian_tracking_controller:
   ros__parameters:
     joints: [lift_prismatic_joint, joint1, joint2, joint3, joint4, joint5, joint6]

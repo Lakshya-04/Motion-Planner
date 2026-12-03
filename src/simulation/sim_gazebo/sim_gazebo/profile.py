@@ -30,3 +30,19 @@ def frames(profile):
 def home_positions(profile):
     """Home pose in controlled_joints order."""
     return list(profile.home_positions)
+
+
+def cartesian_tracking_overrides(base, joints, profile):
+    """Apply the profile to cartesian_tracking_controller's own yaml (dict, edited in place and returned).
+
+    The kinematics tip is the flange; the flange -> tcp offset is the profile's `tcp_xyz` / `tcp_rpy` xacro
+    argument (the Gazebo tool sits on ft_sensor_link, zero offset from the flange), given as `tool.xyz` / `tool.rpy`.
+    """
+    p = base['cartesian_tracking_controller']['ros__parameters']
+    args = profile.xacro_mappings()
+    p['joints'] = list(joints)
+    p['kinematics']['base'] = profile.frames['base']
+    p['kinematics']['tip'] = profile.frames.get('flange', 'arm_flange_link')
+    p['tool']['xyz'] = [float(v) for v in str(args.get('tcp_xyz', '0 0 0')).split()]
+    p['tool']['rpy'] = [float(v) for v in str(args.get('tcp_rpy', '0 0 0')).split()]
+    return base
