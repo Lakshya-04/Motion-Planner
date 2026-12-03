@@ -104,10 +104,11 @@ What is not good yet:
   lower; the two disagree and this is under investigation. Columns finish, but the force is not under control there.
 - **Force spikes track host load.** Spikes of 275 to 300 N correlate with controller-loop overruns on a loaded host (loop cycles of 25 to 36 ms
   against 10 ms nominal). #306 caps the admittance integration step at 15 ms. An opt-in reset to the measured contact is in review (#318) and
-  has now had one MuJoCo pair (speed 0.02 m/s, two tall panels, viewer and RViz off for both runs, one run each, so no statistics): flag off
-  gave 100 % coverage, 41 N peak, 0 divergence resets; flag on gave 30 % coverage, 164 N peak, 10 resets and 54 OMPL planning failures
-  (209 and 173 controller overruns). The flag did not help there and is not recommended; it stays off by default. The same scenario run
-  with the viewer and RViz open earlier peaked at 221 to 343 N, so the display processes were a large part of the host load.
+  has now had MuJoCo runs with the viewer and RViz off (speed 0.02 m/s, two tall panels, two runs per arm). Flag off: 100 % coverage twice, 41 N
+  and 30 N peak, 0 divergence resets. Flag on: one run at 30 % coverage (164 N peak, 10 resets, 54 OMPL planning failures) and a repeat at
+  100 % coverage (32.6 N peak, 0 resets). The 30 % run did not reproduce, so it is not attributed to the flag, and with the GUI off this scenario
+  barely diverges, so the flag was not exercised in the repeat. It stays off by default and is untested where it matters. The same scenario
+  run with the viewer and RViz open earlier peaked at 221 to 343 N, so the display processes were a large part of the host load.
 - **Nothing on hardware.** All of this is simulation. The TCP-speed median is below the target in the MuJoCo runs, and the mean sits well below the median
   (windows near standstill at column ends, turns and force dips), so the speed is kept in the median, not at every sample
   ([docs/tcp_speed.md](docs/tcp_speed.md)).
