@@ -104,6 +104,25 @@ struct Step
   double orientation_error = 0.0;  ///< rad
 };
 
+/// Tracking error of the tool against the reference, as the controller reports it.
+struct TrackingError
+{
+  double position = 0.0;       ///< m
+  double orientation = 0.0;    ///< rad
+};
+
+/// Tracking gate: the trajectory clock runs at a rate in [0, 1] that falls with the tracking error, so the reference
+/// does not run away from an arm that the controller's twist limits make slower than the trajectory.
+struct GateConfig
+{
+  bool enabled = true;
+  double error_low = 0.02;     ///< m and rad: at or below this error (position and orientation) the clock runs at 1
+  double error_high = 0.10;    ///< m and rad: at or above this error the clock stops (hold the reference)
+  /// A goal is aborted when more wall time than this factor times (trajectory duration + goal time) has passed; <= 0
+  /// switches the cap off. The cap is what ends a goal whose arm never catches up.
+  double max_goal_wall_time_factor = 4.0;
+};
+
 struct BridgeConfig
 {
   std::vector<std::string> joints;    ///< order of every vector below and of the controller's chain
@@ -111,6 +130,7 @@ struct BridgeConfig
   diff_ik_core::ToolOffset tool;      ///< flange -> contact, the same as the controller's
   Tolerances defaults;                ///< used where a goal gives none
   double twist_dt = 0.01;             ///< s, half width of the central difference for the twist
+  GateConfig gate;
 };
 
 /// One goal at a time. Not thread safe.
@@ -126,7 +146,18 @@ public:
   /// One control step. `q_meas` is the measured joint positions in the configured order, nullptr if there is no
   /// fresh joint state. While running every step carries a reference; the step that ends the goal carries a final
   /// hold reference (success: the last reference, otherwise the measured pose) with zero twist.
-  Step update(double now, const Eigen::VectorXd * q_meas);
+  Step update(double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking = nullptr);
+  /// With `tracking` (the controller's position and orientation error against the reference) the trajectory clock
+  /// advances at gateRate() times real time and the twist is scaled by the same rate; nullptr (no or stale
+  /// diagnostics), non-finite values or a disabled gate: the clock runs at real time (no gating, never a hold). The
+  /// clock never runs backwards. Goal time: the goal time tolerance counts from the moment the trajectory clock
+  /// reaches the end, plus the wall time cap `gate.max_goal_wall_time_factor`.
+
+  /// Clock rate in [0, 1] for a tracking error: 1 at or below error_low, 0 at or above error_high, linear between;
+  /// the worse of position and orientation decides.
+  static double gateRate(const GateConfig & g, const TrackingError & e);
+  /// Rate used by the last update (1 before the first).
+  double rate() const {return rate_;}
 
   /// Ends the running goal as canceled, with a hold reference at the measured pose.
   Step cancel(const Eigen::VectorXd * q_meas);
@@ -143,6 +174,11 @@ private:
   Tolerances tol_;
   State state_ = State::Idle;
   double t0_ = 0.0;
+  double tau_ = 0.0;       ///< trajectory clock, s
+  double last_now_ = 0.0;
+  double t_end_ = 0.0;     ///< wall time at which the trajectory clock reached the end
+  bool ended_ = false;
+  double rate_ = 1.0;
 };
 
 }  // namespace trajectory_reference_bridge

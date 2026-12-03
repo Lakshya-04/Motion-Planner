@@ -127,6 +127,11 @@ Code TrajectoryExecution::start(
     return Code::InvalidGoal;
   }
   t0_ = now;
+  tau_ = 0.0;
+  last_now_ = now;
+  t_end_ = 0.0;
+  ended_ = false;
+  rate_ = 1.0;
   state_ = State::Running;
   return Code::None;
 }
@@ -160,7 +165,16 @@ Step TrajectoryExecution::cancel(const Eigen::VectorXd * q_meas)
   return finish(State::Canceled, Code::None, "canceled", q_meas, nullptr);
 }
 
-Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas)
+double TrajectoryExecution::gateRate(const GateConfig & g, const TrackingError & e)
+{
+  if (!g.enabled || !std::isfinite(e.position) || !std::isfinite(e.orientation)) {return 1.0;}
+  const double err = std::max(std::abs(e.position), std::abs(e.orientation));
+  if (err <= g.error_low) {return 1.0;}
+  if (err >= g.error_high || g.error_high <= g.error_low) {return 0.0;}
+  return 1.0 - (err - g.error_low) / (g.error_high - g.error_low);
+}
+
+Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking)
 {
   if (state_ != State::Running) {
     Step st;
@@ -168,8 +182,32 @@ Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas)
     return st;
   }
   const double T = sampler_.duration();
-  const double t = now - t0_;
+  const double dt = std::max(0.0, now - last_now_);   // the clock never runs backwards
+  last_now_ = std::max(last_now_, now);
+  rate_ = tracking ? gateRate(cfg_.gate, *tracking) : 1.0;
+  if (!ended_) {
+    const double next = tau_ + rate_ * dt;
+    if (next >= T) {
+      ended_ = true;
+      // wall time at which the clock reached the end (inside this step)
+      t_end_ = rate_ > 0.0 ? last_now_ - dt + (T - tau_) / rate_ : last_now_;
+      tau_ = T;
+    } else {
+      tau_ = next;
+    }
+  }
+  // Time since the start for the checks below: the trajectory clock while it runs, T plus the wall time since it
+  // reached the end afterwards.
+  const double t = ended_ ? T + std::max(0.0, now - t_end_) : tau_;
   const double tc = std::clamp(t, 0.0, T);
+
+  if (cfg_.gate.max_goal_wall_time_factor > 0.0 &&
+    now - t0_ > cfg_.gate.max_goal_wall_time_factor * (T + tol_.goal_time))
+  {
+    return finish(State::Aborted, Code::GoalToleranceViolated,
+             "goal not reached within the wall time cap (the arm did not keep up with the trajectory)",
+             q_meas, nullptr);
+  }
 
   Step st;
   st.state = State::Running;
@@ -206,6 +244,7 @@ Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas)
       if (std::abs(s) > 1e-9 && rel(s, d1)) {ref.twist = d1 / s;}
     }
   }
+  ref.twist *= rate_;   // the clock runs at rate_ times real time, so the feedforward does too
   st.reference = ref;
   st.has_reference = true;
 

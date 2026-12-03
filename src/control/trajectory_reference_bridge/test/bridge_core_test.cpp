@@ -279,3 +279,181 @@ TEST(Execution, RejectsGoalsItCannotRun)
   TrajectoryExecution broken(cfg);
   EXPECT_EQ(broken.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::InvalidGoal);
 }
+
+// ---- tracking gate ----
+
+namespace
+{
+BridgeConfig gatedConfig(double cap = 4.0)
+{
+  BridgeConfig cfg = makeConfig(chain_test::liftArm6());
+  cfg.gate.enabled = true;
+  cfg.gate.error_low = 0.02;
+  cfg.gate.error_high = 0.10;
+  cfg.gate.max_goal_wall_time_factor = cap;
+  return cfg;
+}
+}  // namespace
+
+TEST(Gate, RateIsOneBelowLowZeroAboveHighLinearBetween)
+{
+  const GateConfig g = gatedConfig().gate;
+  EXPECT_DOUBLE_EQ(TrajectoryExecution::gateRate(g, {0.0, 0.0}), 1.0);
+  EXPECT_DOUBLE_EQ(TrajectoryExecution::gateRate(g, {0.02, 0.01}), 1.0);
+  EXPECT_DOUBLE_EQ(TrajectoryExecution::gateRate(g, {0.10, 0.0}), 0.0);
+  EXPECT_DOUBLE_EQ(TrajectoryExecution::gateRate(g, {0.0, 0.5}), 0.0);
+  EXPECT_NEAR(TrajectoryExecution::gateRate(g, {0.06, 0.0}), 0.5, 1e-12);
+  EXPECT_NEAR(TrajectoryExecution::gateRate(g, {0.0, 0.08}), 0.25, 1e-12);   // the worse of the two decides
+  GateConfig off = g;
+  off.enabled = false;
+  EXPECT_DOUBLE_EQ(TrajectoryExecution::gateRate(off, {1.0, 1.0}), 1.0);
+  EXPECT_DOUBLE_EQ(TrajectoryExecution::gateRate(g, {std::nan(""), 0.0}), 1.0);
+}
+
+TEST(Gate, NoGatingWhenTheErrorIsLow)
+{
+  TrajectoryExecution ex(gatedConfig());
+  std::string msg;
+  ASSERT_EQ(ex.start(makeTrajectory(), Tolerances{}, 10.0, msg), Code::None);
+  const TrackingError e{0.005, 0.01};
+  Step st;
+  for (int i = 1; i <= 100; ++i) {st = ex.update(10.0 + 0.01 * i, nullptr, &e);}
+  EXPECT_NEAR(st.time, 1.0, 1e-9);
+  EXPECT_DOUBLE_EQ(ex.rate(), 1.0);
+}
+
+TEST(Gate, HoldsTheReferenceWhenTheErrorIsHigh)
+{
+  TrajectoryExecution ex(gatedConfig());
+  std::string msg;
+  ASSERT_EQ(ex.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  const TrackingError good{0.0, 0.0}, bad{0.2, 0.0};
+  Step st;
+  for (int i = 1; i <= 50; ++i) {st = ex.update(0.01 * i, nullptr, &good);}
+  const double t_half = st.time;
+  const Eigen::Vector3d p_half = st.reference.pose.translation();
+  for (int i = 51; i <= 150; ++i) {
+    st = ex.update(0.01 * i, nullptr, &bad);
+    EXPECT_DOUBLE_EQ(st.time, t_half);
+    EXPECT_EQ(st.reference.pose.translation(), p_half);
+    EXPECT_EQ(st.reference.twist.norm(), 0.0);
+  }
+  EXPECT_EQ(st.state, State::Running);
+  EXPECT_DOUBLE_EQ(ex.rate(), 0.0);
+}
+
+TEST(Gate, PartialRateSlowsTheClock)
+{
+  TrajectoryExecution ex(gatedConfig());
+  std::string msg;
+  ASSERT_EQ(ex.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  const TrackingError mid{0.06, 0.0};   // rate 0.5
+  Step st;
+  for (int i = 1; i <= 100; ++i) {st = ex.update(0.01 * i, nullptr, &mid);}
+  EXPECT_NEAR(st.time, 0.5, 1e-9);
+  EXPECT_NEAR(ex.rate(), 0.5, 1e-12);
+}
+
+TEST(Gate, TwistIsScaledByTheRate)
+{
+  const auto chain = chain_test::liftArm6();
+  TrajectoryExecution full(gatedConfig()), slow(gatedConfig());
+  std::string msg;
+  ASSERT_EQ(full.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  ASSERT_EQ(slow.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  // bring both to the same trajectory time 0.8: full in 0.8 s at rate 1, slow in 1.6 s at rate 0.5
+  const TrackingError one{0.0, 0.0}, half{0.06, 0.0};
+  Step a, b;
+  for (int i = 1; i <= 80; ++i) {a = full.update(0.01 * i, nullptr, &one);}
+  for (int i = 1; i <= 160; ++i) {b = slow.update(0.01 * i, nullptr, &half);}
+  ASSERT_NEAR(a.time, b.time, 1e-9);
+  ASSERT_GT(a.reference.twist.norm(), 1e-3);
+  EXPECT_NEAR((b.reference.twist - 0.5 * a.reference.twist).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((a.reference.pose.translation() - b.reference.pose.translation()).norm(), 0.0, 1e-12);
+}
+
+TEST(Gate, ClockNeverRunsBackwards)
+{
+  TrajectoryExecution ex(gatedConfig());
+  std::string msg;
+  ASSERT_EQ(ex.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  const TrackingError mid{0.05, 0.0};
+  double prev = -1.0;
+  double now = 0.0;
+  for (int i = 0; i < 200; ++i) {
+    now += (i % 7 == 3) ? -0.02 : 0.01;   // an occasional step back in wall time, and a varying error
+    const TrackingError e{0.0 + 0.001 * (i % 90), 0.0};
+    const Step st = ex.update(now, nullptr, i % 2 ? &e : &mid);
+    if (st.state != State::Running) {break;}
+    EXPECT_GE(st.time, prev);
+    prev = st.time;
+  }
+}
+
+TEST(Gate, GoalStillSucceedsWhenTrackingRecovers)
+{
+  TrajectoryExecution ex(gatedConfig());
+  std::string msg;
+  const JointTrajectory tr = makeTrajectory();
+  ASSERT_EQ(ex.start(tr, Tolerances{}, 0.0, msg), Code::None);
+  const VectorXd q_end = tr.points[2].positions;
+  const TrackingError bad{0.2, 0.0}, good{0.0, 0.0};
+  Step st;
+  double now = 0.0;
+  for (int i = 0; i < 300; ++i) {now += 0.01; st = ex.update(now, nullptr, &bad);}   // 3 s held (tau stays 0)
+  ASSERT_EQ(st.state, State::Running);
+  EXPECT_DOUBLE_EQ(st.time, 0.0);
+  while (now < 5.0 && st.state == State::Running) {
+    now += 0.01;
+    st = ex.update(now, &q_end, &good);
+  }
+  EXPECT_EQ(st.state, State::Succeeded);
+  EXPECT_NEAR(now, 3.0 + 2.0, 0.02);   // the trajectory time ran its 2 s after the hold
+}
+
+TEST(Gate, AbortsAtTheWallTimeCapWhenTheErrorStaysHigh)
+{
+  TrajectoryExecution ex(gatedConfig(3.0));
+  std::string msg;
+  Tolerances tol;
+  tol.goal_time = 1.0;   // cap = 3 * (2 + 1) = 9 s
+  const JointTrajectory tr = makeTrajectory();
+  ASSERT_EQ(ex.start(tr, tol, 0.0, msg), Code::None);
+  VectorXd q = tr.points[0].positions;
+  const TrackingError bad{0.5, 0.0};
+  Step st = ex.update(8.9, &q, &bad);
+  EXPECT_EQ(st.state, State::Running);
+  st = ex.update(9.01, &q, &bad);
+  EXPECT_EQ(st.state, State::Aborted);
+  EXPECT_EQ(st.code, Code::GoalToleranceViolated);
+  EXPECT_TRUE(st.terminal);
+  ASSERT_TRUE(st.has_reference);
+  EXPECT_EQ(st.reference.twist.norm(), 0.0);
+}
+
+TEST(Gate, StaleDiagnosticsMeansNoGating)
+{
+  TrajectoryExecution ex(gatedConfig());
+  std::string msg;
+  ASSERT_EQ(ex.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  const TrackingError bad{0.5, 0.0};
+  Step st;
+  for (int i = 1; i <= 50; ++i) {st = ex.update(0.01 * i, nullptr, &bad);}
+  EXPECT_DOUBLE_EQ(st.time, 0.0);
+  for (int i = 51; i <= 100; ++i) {st = ex.update(0.01 * i, nullptr, nullptr);}   // the message went stale
+  EXPECT_NEAR(st.time, 0.5, 1e-9);
+  EXPECT_DOUBLE_EQ(ex.rate(), 1.0);
+}
+
+TEST(Gate, DisabledGateIgnoresTheError)
+{
+  BridgeConfig cfg = gatedConfig();
+  cfg.gate.enabled = false;
+  TrajectoryExecution ex(cfg);
+  std::string msg;
+  ASSERT_EQ(ex.start(makeTrajectory(), Tolerances{}, 0.0, msg), Code::None);
+  const TrackingError bad{0.5, 0.5};
+  Step st;
+  for (int i = 1; i <= 100; ++i) {st = ex.update(0.01 * i, nullptr, &bad);}
+  EXPECT_NEAR(st.time, 1.0, 1e-9);
+}

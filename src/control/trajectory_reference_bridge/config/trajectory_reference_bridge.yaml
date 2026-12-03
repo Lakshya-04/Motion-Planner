@@ -22,3 +22,11 @@ trajectory_reference_bridge:
     default_goal_time_tolerance: 5.0   # s, used when the goal's goal_time_tolerance is 0
     use_joint_tolerances: false    # check the goal's per-joint path and goal tolerances (see README)
     joint_state_timeout: 0.5       # s, an older joint state counts as missing
+    # Tracking gate: the trajectory clock slows with the tracking error that cartesian_tracking_controller publishes on
+    # /<controller_name>/diagnostics (data[1] m, data[2] rad), so the reference waits for an arm that the controller's
+    # twist limits make slower than the trajectory. No fresh diagnostics: no gating (warning), never a hold.
+    gate_enabled: true             # false = the clock runs at wall time, as before
+    gate_error_low: 0.02           # m and rad: at or below this error the clock runs at full rate
+    gate_error_high: 0.10          # m and rad: at or above this error the clock stops (the worse of the two decides)
+    max_goal_wall_time_factor: 4.0   # abort after this factor times (trajectory duration + goal time) of wall time; 0 = off
+    diagnostics_timeout: 0.5       # s, an older diagnostics message counts as missing

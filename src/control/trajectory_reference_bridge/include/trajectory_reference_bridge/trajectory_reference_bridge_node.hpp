@@ -18,6 +18,7 @@
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 
 #include "trajectory_reference_bridge/bridge_core.hpp"
 
@@ -40,6 +41,8 @@ private:
   void onTimer();
   void onJointState(const sensor_msgs::msg::JointState::SharedPtr msg);
 
+  void onDiagnostics(const std_msgs::msg::Float64MultiArray::SharedPtr msg);
+  const TrackingError * trackingError(double now);
   const Eigen::VectorXd * measured(double now) const;
   void publishReference(const Reference & ref);
   Tolerances tolerancesOf(const FollowJointTrajectory::Goal & goal) const;
@@ -56,6 +59,13 @@ private:
   double joint_state_timeout_ = 0.5;
   std::string frame_id_;
 
+  GateConfig gate_;
+  double diagnostics_timeout_ = 0.5;
+  TrackingError tracking_;
+  double tracking_stamp_ = -1.0;
+  bool tracking_valid_ = false;
+  bool diag_warned_ = false;
+
   Eigen::VectorXd q_meas_;
   double q_stamp_ = -1.0;
   bool q_valid_ = false;
@@ -67,6 +77,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr twist_pub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr diag_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr force_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
   OnSetParametersCallbackHandle::SharedPtr param_cb_;
