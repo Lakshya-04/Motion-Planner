@@ -90,6 +90,47 @@
     </xacro:if>
   </xacro:macro>
 
+  <!-- actuated_wheels:=true|steering (hardware other than real): the base wheel joints of wheeled_base_common.xacro.
+       Traction wheels take a velocity command (position and velocity state), the steering joints a position command;
+       the free front wheels of the steering variant are state-only. -->
+  <xacro:macro name="base_wheel_joint" params="name command:=true">
+    <joint name="${name}_wheel_joint">
+      <xacro:if value="${command}"><command_interface name="velocity"/></xacro:if>
+      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="base_steer_joint" params="name">
+    <joint name="${name}_steer_joint">
+      <command_interface name="position"/>
+      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="base_actuated_wheel_joints">
+    <xacro:property name="bw_true" value="${'$(arg actuated_wheels)' == 'true'}"/>
+    <xacro:property name="bw_steer" value="${'$(arg actuated_wheels)' == 'steering'}"/>
+    <xacro:property name="bw_layout" value="${base_wheel_layouts.get('$(arg base)', 'none')}"/>
+    <xacro:if value="${bw_true and bw_layout == 'two'}">
+      <xacro:base_wheel_joint name="l"/>
+      <xacro:base_wheel_joint name="r"/>
+    </xacro:if>
+    <xacro:if value="${bw_true and bw_layout == 'four'}">
+      <xacro:base_wheel_joint name="fl"/>
+      <xacro:base_wheel_joint name="fr"/>
+      <xacro:base_wheel_joint name="rl"/>
+      <xacro:base_wheel_joint name="rr"/>
+    </xacro:if>
+    <xacro:if value="${bw_steer and bw_layout == 'four'}">
+      <xacro:base_steer_joint name="fl"/>
+      <xacro:base_steer_joint name="fr"/>
+      <xacro:base_wheel_joint name="fl" command="false"/>
+      <xacro:base_wheel_joint name="fr" command="false"/>
+      <xacro:base_wheel_joint name="rl"/>
+      <xacro:base_wheel_joint name="rr"/>
+    </xacro:if>
+  </xacro:macro>
+
   <xacro:macro name="ft_sensor_interfaces" params="name">
     <sensor name="${name}">
       <state_interface name="force.x"/>
@@ -199,6 +240,7 @@
         <xacro:position_joint name="${lift_joint_name}" initial="${home_lift}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/>
       </xacro:if>
       <xacro:arm_position_joints vel_cmd="${vel_cmd}" eff_state="${eff_state}"/>
+      <xacro:base_actuated_wheel_joints/>
       <xacro:if value="${hardware == 'gazebo'}"><xacro:gazebo_mimic_stages/></xacro:if>
       <xacro:if value="${hardware in ('mujoco', 'gazebo')}">
         <sensor name="ft_sensor">

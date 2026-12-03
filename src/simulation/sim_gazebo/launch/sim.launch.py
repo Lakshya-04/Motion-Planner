@@ -151,6 +151,17 @@ def _launch(context):
         mappings['gz_extra_params'] = _write_yaml(
             {'gz_ros_control': {'ros__parameters': {'position_proportional_gain': float(lc('position_gain'))}}},
             'sim_gz_gain_')
+    base_select = None
+    if lc('base_controller'):
+        # ros2_control drive controller picked from the profile's base (docs/sim_gazebo.md, sim_gazebo/base_drive.py);
+        # the description then models the wheels (and for ackermann the front steering) as actuated joints
+        base = profile.raw.get('base') or {}
+        want = lc('base_controller')
+        base_select = base_drive.select(base, lc('base_drive_mode'))
+        if want != 'auto' and want != base_select[0]:
+            raise ValueError(f'base_controller:={want} but the profile base maps to {base_select[0]!r}; '
+                             f'use auto or {base_select[0]}')
+        mappings['actuated_wheels'] = base_drive.actuated_wheels_arg(base_select[0])
     if base_motion:
         mappings['gz_base_motion'] = 'true'
     if depth:
@@ -359,17 +370,12 @@ def _launch(context):
             RegisterEventHandler(OnProcessExit(target_action=ftb, on_exit=[ctl])),
         ]
     if lc('base_controller'):
-        # ros2_control drive controller picked from the profile's base (docs/sim_gazebo.md, sim_gazebo/base_drive.py)
-        base = profile.raw.get('base') or {}
-        mode = lc('base_drive_mode')
-        want = lc('base_controller')
-        kind, ctype, bparams = base_drive.select(base, mode)
-        if want != 'auto' and want != kind:
-            raise ValueError(f'base_controller:={want} but the profile base maps to {kind!r}; use auto or {kind}')
+        kind, ctype, bparams = base_select
         lacking = base_drive.missing_actuated_joints(robot_description, kind)
         if lacking:
-            raise ValueError(f'base_controller:={kind}: the description has no actuated joints {lacking} (the wheels '
-                             'are fixed links so far); nothing to command')
+            raise ValueError(f'base_controller:={kind}: the description has no actuated joints {lacking} (this '
+                             'base has a different wheel layout, e.g. two wheels for a four-wheel controller); '
+                             'nothing to command')
         actions.append(_spawner(base_drive.CONTROLLER_NAME, _write_yaml(bparams, 'sim_gz_base_'),
                                 ['--controller-type', ctype]))
     if lc('move_group') == 'true':

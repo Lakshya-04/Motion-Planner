@@ -25,6 +25,9 @@ combined_arm_lift_controller:
     # integrator a long step: that is what triggers the 'Cartesian offset diverged' reset and the force spikes
     # that follow. Steps are capped at 15 ms; 0 turns the cap off.
     max_integration_period_s: 0.015
+    # After a "Cartesian offset diverged" reset, restart the compliance offset at the measured pose instead of the
+    # reference (a reference past the wall snaps the tool into it). Off by default.
+    reset_to_measured_on_runaway: false
     joints:
       - lift_prismatic_joint
       - joint1

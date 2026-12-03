@@ -172,13 +172,19 @@ Docs: [diff_drive_controller](https://control.ros.org/jazzy/doc/ros2_controllers
 [mecanum_drive_controller](https://control.ros.org/jazzy/doc/ros2_controllers/mecanum_drive_controller/doc/userdoc.html),
 [ackermann_steering_controller](https://control.ros.org/jazzy/doc/ros2_controllers/ackermann_steering_controller/doc/userdoc.html).
 
-Not working yet: the description's wheel joints are `fixed`, so no wheel or steering joint is actuated. The launch
-therefore stops with a message naming the missing joints instead of spawning a controller that cannot configure, and it
-also stops for a profile with no standard controller or with `wheel_radius_m` / `track_m` / `wheelbase_m` unset. Until the
-wheels become continuous joints with a gz velocity interface, `base_motion:=true` (VelocityControl) is the way to move the
-base. The parameter names were read from the `ros2_controllers` headers installed on the dev machine (Humble backport
-2.54.1), not from a Jazzy build, and nothing here has been run in a simulator.
-Tests: `test/test_base_drive.py` (selection per profile, parameters, yaml/launch consistency; no sim).
+The description keeps `fixed` wheel joints by default (existing sims are unchanged). With `base_controller:=...` the launch
+sets the description's xacro arg `actuated_wheels` for the picked kind: `true` makes the wheel joints `continuous` (axis y;
+`l r` on two-wheel bases, `fl fr rl rr` on four-wheel ones), `steering` (ackermann, four-wheel bases) also adds revolute
+`fl_steer_joint` / `fr_steer_joint` (axis z, +-0.6 rad) in front of the front wheels. The ros2_control block gets a velocity
+command (position/velocity state) per traction wheel and a position command per steering joint, for every hardware except
+`real`. The same arg works by hand: `xacro mobile_manipulator.urdf.xacro base:=mir100 actuated_wheels:=true`. The launch still
+stops with a message when the profile has no standard controller, when `wheel_radius_m` / `track_m` / `wheelbase_m` are
+unset, or when the base's wheel layout lacks the joints (a four-wheel controller on a two-wheel base). Not covered: the base
+is still pinned to the world unless `base_motion:=true`, wheel/ground friction and mecanum roller friction are not
+modelled in the description, and the parameter names were read from the `ros2_controllers` headers installed on the dev
+machine (Humble backport 2.54.1), not from a Jazzy build. Nothing here has been run in a simulator.
+Tests: `test/test_base_drive.py` (selection per profile, parameters, yaml/launch consistency; no sim) and, in the description
+package, `test/test_actuated_wheels.py` (xacro expansion per kind, joint names against base_drive, ros2_control interfaces, check_urdf).
 
 ## Gravity check
 
