@@ -26,6 +26,8 @@
 #                                  approach distance, dock tries and the score's minimum coverage (defaults in the script)
 #   MULTI_STAND_COVERAGE_JSON      run this coverage plan (e.g. a touch-up plan) instead of planning one; the wall stays the scenario's
 #   MULTI_STAND_COVERAGE_EXTRA     more ros arguments of the coverage demo (-p obstacle_inflation_radius_m:=0.07)
+#   MULTI_STAND_ARM_CONTROLLER=jtac|cartesian_tracking  arm controller (default jtac = unchanged); cartesian_tracking adds arm_controller:=cartesian_tracking to the
+#                                  sim launch and sets the manager's controller_name and follow_action_name (MULTI_STAND_FOLLOW_ACTION overrides the action name); opt-in, not run in a simulator
 #   MULTI_STAND_LAUNCH_ARGS        more arguments of the sim launch; MULTI_STAND_OUT the output directory (default /tmp/multi_stand_pass)
 #   MULTI_STAND_SCORE_ARGS         extra score_run arguments
 #   MULTI_STAND_WALL_DX / _WALL_DY / _WALL_WIDTH  the wall's shift in x (0), the patch's start y (0.3) and width (0.9) in m
@@ -71,6 +73,18 @@
 # MANAGER_PASS_PLANNING_CONFIG=/path/planning_curobo.yaml: the manager builds its planners from that file (planning_config
 # parameter, written into manager.yaml; unset = the packaged planning.yaml). Needs the cuRobo node: docs/sim_*.md.
 set -u
+# MULTI_STAND_ARM_CONTROLLER=jtac (default) | cartesian_tracking: which arm controller the sim spawns and the manager
+# targets (launch argument arm_controller:=, manager controller_name / follow_action_name). cartesian_tracking is an
+# opt-in, not run in a simulator, and it has no FollowJointTrajectory action: the manager's follow action is
+# MULTI_STAND_FOLLOW_ACTION (default /cartesian_tracking_controller/follow_joint_trajectory), which needs a
+# trajectory-to-reference bridge that does not exist yet; without one the manager cannot execute a stroke.
+case "${MULTI_STAND_ARM_CONTROLLER:-jtac}" in
+  jtac) ARM_LAUNCH_ARGS=""; ARM_CTL_NAME=combined_arm_lift_controller; ARM_FOLLOW_LINE="" ;;
+  cartesian_tracking)
+    ARM_LAUNCH_ARGS="arm_controller:=cartesian_tracking"; ARM_CTL_NAME=cartesian_tracking_controller
+    ARM_FOLLOW_LINE="    follow_action_name: ${MULTI_STAND_FOLLOW_ACTION:-/cartesian_tracking_controller/follow_joint_trajectory}" ;;
+  *) echo "MULTI_STAND_ARM_CONTROLLER must be jtac or cartesian_tracking" >&2; exit 2 ;;
+esac
 PKG=$(ros2 pkg prefix sim_mujoco)
 SHARE=$PKG/share/sim_mujoco
 DESC=$(ros2 pkg prefix mobile_manipulator_description)/share/mobile_manipulator_description
@@ -158,7 +172,7 @@ RVIZ_ARGS=()
 [ "${MULTI_STAND_RVIZ:-1}" != 0 ] && RVIZ_ARGS=(rviz_profile:=${MULTI_STAND_RVIZ_PROFILE:-sim_overview} rviz_plan_file:=$OUT/coverage_output.json)
 SELF_FILTER_ARGS=()
 [ "${MULTI_STAND_SELF_FILTER:-0}" = 1 ] && SELF_FILTER_ARGS=(depth_sensor:=true)
-start sim_launch ros2 launch sim_mujoco sim_mujoco.launch.py profile:=$STAND_PROFILE controller:=jtac \
+start sim_launch ros2 launch sim_mujoco sim_mujoco.launch.py profile:=$STAND_PROFILE controller:=jtac ${ARM_LAUNCH_ARGS:+$ARM_LAUNCH_ARGS} \
   conditioner:=true payload_mass_kg:=0.5 move_group:=true base_motion:=true scene:=$OUT/data/smoke_wall_scene.json \
   ${RVIZ_ARGS[@]+"${RVIZ_ARGS[@]}"} ${SELF_FILTER_ARGS[@]+"${SELF_FILTER_ARGS[@]}"} ${MULTI_STAND_LAUNCH_ARGS:-}
 # the demo rasterizes the obstacle clearance into the grid itself; the service node would add its own 0.3 m default
@@ -257,7 +271,9 @@ WALL_DOCK_YAML=
 cat > "$OUT/manager.yaml" <<YAML
 manipulation_manager:
   ros__parameters:
-    run_on_start: false
+${ARM_FOLLOW_LINE:+    controller_name: $ARM_CTL_NAME
+$ARM_FOLLOW_LINE
+}    run_on_start: false
     frame_id: base_footprint
     world_frame: odom
     coverage_json_path: $COV
@@ -331,7 +347,7 @@ RC=${PIPESTATUS[0]}
 echo "client exit code $RC (logs in $OUT)"
 grep -E "stand [0-9]+:|arrived|not reached|contact success|dock failed|retract failed|stow|canceled|no stand" "$OUT/manager.log" | cut -c1-200
 if [ "$CANCEL_AFTER" != 0 ]; then
-  echo "admittance axes after the cancel: $(ros2 param get --spin-time 5 /combined_arm_lift_controller admittance.selected_axes 2>&1 | tr '\n' ' ')"
+  echo "admittance axes after the cancel: $(ros2 param get --spin-time 5 /$ARM_CTL_NAME admittance.selected_axes 2>&1 | tr '\n' ' ')"
   summary_line
   exit $RC
 fi
