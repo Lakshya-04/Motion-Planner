@@ -120,8 +120,8 @@ is in velocity mode: its position set point is advanced by `velocity * dt` each 
 from the measured position when the mode is entered (no jump). Before this, the set point stayed at the start pose, so the servo
 (kv/kp about 0.1 s) lagged the start by about `0.1 s * velocity` and never closed (a steady offset of centimetres at the tool).
 A joint whose position is claimed (a trajectory controller, or position and velocity together) behaves as before, and with no
-velocity-only controller the plugin is unchanged. The integrated set point is not clamped to joint limits (the MJCF joint range
-still stops the joint). Logic: `include/sim_mujoco/joint_command_mode.hpp`, host gtest `test_joint_command_mode`. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
+velocity-only controller the plugin is unchanged. The integrated set point stays within 0.1 (rad or m) of the measured position, so a blocked joint (wall contact) does not wind its
+target up; it is not clamped to joint limits (the MJCF joint range still stops the joint). Logic: `include/sim_mujoco/joint_command_mode.hpp`, host gtest `test_joint_command_mode`. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
 
 What `controller:=jtac` compensates. The plugin's `ft_sensor` is the raw wrench at `tool_mount_link` in
 the sensor axes, with the tool weight. The launch therefore sets the sensor frame and the gravity

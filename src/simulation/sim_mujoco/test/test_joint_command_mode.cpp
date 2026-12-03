@@ -41,10 +41,10 @@ TEST(JointCommandMode, EntryHasNoJumpAndThenIntegrates)
     m.seed(i, 0.7);
   }
   // No velocity yet: the target is the measured position (no jump).
-  EXPECT_DOUBLE_EQ(m.integrate(0, 0.0, 0.01), 0.7);
+  EXPECT_DOUBLE_EQ(m.integrate(0, 0.0, 0.01, 0.7), 0.7);
   double t = 0.0;
   for (int k = 0; k < 100; ++k) {
-    t = m.integrate(0, 0.5, 0.01);
+    t = m.integrate(0, 0.5, 0.01, 0.7 + 0.005 * (k + 1));  // follows freely
   }
   EXPECT_NEAR(t, 0.7 + 0.5, 1e-9);
 }
@@ -54,7 +54,7 @@ TEST(JointCommandMode, NonFiniteVelocityCountsAsZero)
   JointCommandMode m({"j1"});
   m.switchInterfaces({"j1/velocity"}, {});
   m.seed(0, 1.0);
-  EXPECT_DOUBLE_EQ(m.integrate(0, std::nan(""), 0.01), 1.0);
+  EXPECT_DOUBLE_EQ(m.integrate(0, std::nan(""), 0.01, 1.0), 1.0);
 }
 
 TEST(JointCommandMode, LeavingVelocityModeClears)
@@ -105,4 +105,41 @@ TEST(JointCommandMode, UnknownAndMalformedNamesIgnored)
   EXPECT_TRUE(m.switchInterfaces({"other/velocity", "nonsense", "j1/effort"}, {}).empty());
   EXPECT_FALSE(m.velocityMode(0));
   EXPECT_FALSE(m.velocityMode(5));
+}
+
+TEST(JointCommandMode, LeadClampEngagesWhenBlocked)
+{
+  JointCommandMode m({"j1"});
+  m.switchInterfaces({"j1/velocity"}, {});
+  m.seed(0, 0.0);
+  double t = 0.0;
+  for (int k = 0; k < 1000; ++k) {
+    t = m.integrate(0, 0.5, 0.01, 0.0);  // measured position stuck at 0
+  }
+  EXPECT_NEAR(t, JointCommandMode::kMaxLead, 1e-12);
+  for (int k = 0; k < 1000; ++k) {
+    t = m.integrate(0, -0.5, 0.01, 0.0);
+  }
+  EXPECT_NEAR(t, -JointCommandMode::kMaxLead, 1e-12);
+}
+
+TEST(JointCommandMode, LeadClampInactiveWhenMovingFreely)
+{
+  JointCommandMode m({"j1"});
+  m.switchInterfaces({"j1/velocity"}, {});
+  m.seed(0, 0.0);
+  double q = 0.0, t = 0.0;
+  for (int k = 0; k < 100; ++k) {
+    t = m.integrate(0, 0.5, 0.01, q);
+    EXPECT_LT(t - q, JointCommandMode::kMaxLead);
+    q = t;  // ideal servo
+  }
+  EXPECT_NEAR(t, 0.5, 1e-9);
+}
+
+TEST(JointCommandMode, PositionModeNotClampedBecauseCallerDoesNotIntegrate)
+{
+  JointCommandMode m({"j1"});
+  m.switchInterfaces({"j1/position"}, {});
+  EXPECT_FALSE(m.velocityMode(0));  // write() only calls integrate() in velocity mode
 }

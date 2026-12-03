@@ -412,7 +412,7 @@ hardware_interface::return_type MujocoSystemInterface::write(
       vel = noise_.cmd_vel_m[i].step(vel);
     }
     if (command_mode_.velocityMode(i)) {
-      pos = command_mode_.integrate(i, vel, step_dt);
+      pos = command_mode_.integrate(i, vel, step_dt, sim_->position(i));
     }
     sim_->setCommand(i, pos, vel);
   }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -59,12 +60,20 @@ public:
   /// Set the integrated target (call for each joint returned by switchInterfaces()).
   void seed(size_t i, double measured_position) {target_[i] = measured_position;}
 
-  /// Advance the integrated target by velocity * dt (a non-finite velocity counts as zero) and
-  /// return it. Only meaningful while velocityMode(i).
-  double integrate(size_t i, double velocity, double dt)
+  /// Largest distance the target may lead the MEASURED position (rad or m; the helper does not know
+  /// the joint type, so one constant, like the base's kMaxBaseLag). Stops a blocked joint from winding
+  /// its target up (servo force grows with target - q).
+  static constexpr double kMaxLead = 0.1;
+
+  /// Advance the integrated target by velocity * dt (a non-finite velocity counts as zero), keep it
+  /// within kMaxLead of the measured position and return it. Only meaningful while velocityMode(i).
+  double integrate(size_t i, double velocity, double dt, double measured_position)
   {
     if (std::isfinite(velocity) && std::isfinite(dt)) {
       target_[i] += velocity * dt;
+    }
+    if (std::isfinite(measured_position)) {
+      target_[i] = std::clamp(target_[i], measured_position - kMaxLead, measured_position + kMaxLead);
     }
     return target_[i];
   }
