@@ -2,14 +2,27 @@
 <!-- Shared building blocks for the wheeled-base macros in this directory. Everything is a
      primitive (boxes and cylinders) built from published dimensions; no vendor mesh is used.
 
-     Wheels, steering modules and casters are modelled as FIXED links: the base is driven by the
+     Wheels, steering modules and casters are modelled as FIXED links by default: the base is driven by the
      vehicle controller (cmd_vel), not by the arm planner, so no joint inside a base is actuated.
      This keeps the planning chain (lift + six arm joints) identical for every base.
+
+     Optional, xacro arg `actuated_wheels` (default false, output unchanged):
+       true      the wheel joints `${prefix}<n>_wheel_joint` become `continuous` (axis y), n = l r (two-wheel
+                 bases) or fl fr rl rr (four-wheel bases): the joints diff_drive / skid / mecanum controllers command
+       steering  the four-wheel bases only: the rear wheels as for `true`, the front wheels get a revolute
+                 `${prefix}<fl|fr>_steer_joint` (axis z, +-0.6 rad) in front of a continuous wheel joint: what
+                 ackermann_steering_controller commands (front steer, rear traction)
+     Casters stay fixed. mobile_manipulator.ros2_control.xacro adds the matching interfaces.
 
      Frame convention (the base contract): `base_footprint` is on the ground below the body
      centre, x forward, z up; `base_link` is the body box centre; `lift_mount_link` is on the top
      face at the body centre plus (mount_x, mount_y). -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- declared here too so the base macros also work in a wrapper that does not declare it (same default) -->
+  <xacro:arg name="actuated_wheels" default="false"/>
+
+  <!-- Wheel layout of each base: which `<n>_wheel_joint` names exist (used for the ros2_control interfaces). -->
+  <xacro:property name="base_wheel_layouts" value="${dict(ranger_mini='four', scout_mini='four', scout='four', husky='four', mpo_500='four', jackal='four', dingo_o='four', mir100='two', turtlebot3_burger='two', turtlebot3_waffle='two', tiago_style='two', fetch_style='two')}"/>
 
   <!-- Body box + the three contract links. `length`/`width`/`height` describe the box; the box
        bottom is `ground_clearance` above the ground. body_x shifts the box along x relative to
@@ -56,7 +69,25 @@
        `collision:=false` for wheels that sit inside the body envelope (the body box already
        covers them, so overlapping collision shapes would only add false self-collisions). -->
   <xacro:macro name="base_wheel"
-               params="prefix name x y radius width z_body mass:=1.0 collision:=true rgba:='0.08 0.08 0.08 1'">
+               params="prefix name x y radius width z_body mass:=1.0 collision:=true rgba:='0.08 0.08 0.08 1' steer:=false">
+    <xacro:property name="wheel_actuated" value="${'$(arg actuated_wheels)' in ('true', 'steering')}"/>
+    <xacro:property name="wheel_steered" value="${str(steer).lower() == 'true' and '$(arg actuated_wheels)' == 'steering'}"/>
+    <xacro:if value="${wheel_steered}">
+      <link name="${prefix}${name}_steer_link">
+        <inertial>
+          <mass value="0.5"/>
+          <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
+        </inertial>
+      </link>
+      <joint name="${prefix}${name}_steer_joint" type="revolute">
+        <parent link="${prefix}base_link"/>
+        <child link="${prefix}${name}_steer_link"/>
+        <origin xyz="${x} ${y} ${radius - z_body}" rpy="0 0 0"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="-0.6" upper="0.6" effort="50.0" velocity="5.0"/>
+        <dynamics damping="0.1" friction="0.0"/>
+      </joint>
+    </xacro:if>
     <link name="${prefix}${name}_wheel_link">
       <visual>
         <origin xyz="0 0 0" rpy="${pi / 2} 0 0"/>
@@ -76,10 +107,14 @@
                  izz="${mass * (3 * radius * radius + width * width) / 12.0}"/>
       </inertial>
     </link>
-    <joint name="${prefix}${name}_wheel_joint" type="fixed">
-      <parent link="${prefix}base_link"/>
+    <joint name="${prefix}${name}_wheel_joint" type="${'continuous' if wheel_actuated else 'fixed'}">
+      <parent link="${(prefix + name + '_steer_link') if wheel_steered else (prefix + 'base_link')}"/>
       <child link="${prefix}${name}_wheel_link"/>
-      <origin xyz="${x} ${y} ${radius - z_body}" rpy="0 0 0"/>
+      <origin xyz="${'0 0 0' if wheel_steered else (str(x) + ' ' + str(y) + ' ' + str(radius - z_body))}" rpy="0 0 0"/>
+      <xacro:if value="${wheel_actuated}">
+        <axis xyz="0 1 0"/>
+        <dynamics damping="0.01" friction="0.0"/>
+      </xacro:if>
     </joint>
   </xacro:macro>
 
@@ -113,9 +148,9 @@
         mount_x="${mount_x}" mount_y="${mount_y}"/>
     <xacro:property name="zb" value="${ground_clearance + height / 2.0}"/>
     <xacro:base_wheel prefix="${prefix}" name="fl" x="${wheel_x + wheelbase / 2.0}" y="${track / 2.0}"
-        radius="${wheel_radius}" width="${wheel_width}" z_body="${zb}" collision="${wheel_collision}"/>
+        radius="${wheel_radius}" width="${wheel_width}" z_body="${zb}" collision="${wheel_collision}" steer="true"/>
     <xacro:base_wheel prefix="${prefix}" name="fr" x="${wheel_x + wheelbase / 2.0}" y="${-track / 2.0}"
-        radius="${wheel_radius}" width="${wheel_width}" z_body="${zb}" collision="${wheel_collision}"/>
+        radius="${wheel_radius}" width="${wheel_width}" z_body="${zb}" collision="${wheel_collision}" steer="true"/>
     <xacro:base_wheel prefix="${prefix}" name="rl" x="${wheel_x - wheelbase / 2.0}" y="${track / 2.0}"
         radius="${wheel_radius}" width="${wheel_width}" z_body="${zb}" collision="${wheel_collision}"/>
     <xacro:base_wheel prefix="${prefix}" name="rr" x="${wheel_x - wheelbase / 2.0}" y="${-track / 2.0}"

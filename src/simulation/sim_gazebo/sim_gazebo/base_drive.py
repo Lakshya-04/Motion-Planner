@@ -15,8 +15,9 @@ diff_drive_controller: https://control.ros.org/jazzy/doc/ros2_controllers/diff_d
 mecanum_drive_controller: https://control.ros.org/jazzy/doc/ros2_controllers/mecanum_drive_controller/doc/userdoc.html
 ackermann_steering_controller: https://control.ros.org/jazzy/doc/ros2_controllers/ackermann_steering_controller/doc/userdoc.html
 
-The description still has FIXED wheel joints (see docs/sim_gazebo.md), so the launch refuses to start a base controller
-until a profile's URDF exposes the actuated wheel joints this module names.
+The description keeps FIXED wheel joints unless its xacro arg `actuated_wheels` is set (actuated_wheels_arg() gives the
+value for a kind); the launch sets it when base_controller is used and refuses to spawn the controller if the URDF still
+lacks the joints this module names (missing_actuated_joints), e.g. diff_drive on a four-wheel base.
 """
 import copy
 import os
@@ -82,6 +83,13 @@ def required_joints(kind, prefix=''):
     return ([f'{prefix}{n}_wheel_joint' for n in wheels], [f'{prefix}{n}_steer_joint' for n in steers])
 
 
+def actuated_wheels_arg(kind):
+    """Value of the description xacro arg `actuated_wheels` that exposes the joints `kind` needs."""
+    if kind not in KINDS:
+        raise BaseDriveError(f'unknown controller kind {kind!r} (known: {available_kinds()})')
+    return 'steering' if KINDS[kind][3] else 'true'
+
+
 def load_defaults(kind):
     with open(os.path.join(CONFIG_DIR, KINDS[kind][0])) as f:
         return yaml.safe_load(f)
@@ -136,6 +144,7 @@ def select(base, mode='', prefix=''):
 def missing_actuated_joints(urdf_xml, kind, prefix=''):
     """Wheel/steer joints the controller needs that the URDF does not have as continuous/revolute joints."""
     import xml.etree.ElementTree as ET
-    joints = {j.get('name'): j.get('type') for j in ET.fromstring(urdf_xml).iter('joint')}
+    # direct children only: the <ros2_control> block has <joint name=...> entries without a type
+    joints = {j.get('name'): j.get('type') for j in ET.fromstring(urdf_xml).findall('joint')}
     need = sum(required_joints(kind, prefix), [])
     return [n for n in need if joints.get(n) not in ('continuous', 'revolute')]
