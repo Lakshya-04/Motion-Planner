@@ -114,8 +114,8 @@ struct SurfaceFrame
 SurfaceFrame surfaceFrame(const PriorSurface & surface, const Vec3 & up = Vec3::UnitZ());
 
 /// The prior as the coverage planner's wall_scene.json: one wall per surface (id = index in
-/// `map.surfaces`, plus "name"), every opening as a flush obstacle region (bounding box in the
-/// wall's (u, v); height 0, "kind" kept) and every PriorBox within `max_standoff_m` in front of
+/// `map.surfaces`, plus "name"), every opening as an `openings[]` entry (bounding box in the
+/// wall's (u, v), "kind" kept) and every PriorBox within `max_standoff_m` in front of
 /// a wall (or `behind_tol_m` behind it) as an obstacle region with its protrusion.
 nlohmann::json priorMapToWallSceneJson(
   const PriorMap & map, const std::string & source, const Vec3 & up = Vec3::UnitZ(),
@@ -153,7 +153,7 @@ MergeResult mergeWithScan(
   const PriorSurface & prior, const scene_model::PlaneFit & measured, const MergeParams & params = {});
 
 /// wall_scene.json for a measured wall with the prior's openings (when the merge found the same
-/// plane) as obstacle regions; adds "prior_merge" {prior_id, offset_m, angle_deg, same_plane,
+/// plane) in `openings[]`; adds "prior_merge" {prior_id, offset_m, angle_deg, same_plane,
 /// message} to the wall.
 nlohmann::json mergedWallSceneJson(
   const scene_model::PlaneFit & measured, const PriorSurface & prior, const MergeResult & merge,

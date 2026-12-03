@@ -1,5 +1,6 @@
 #include "wall_detector/core/wall_detection.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -71,7 +72,7 @@ std::vector<Vec3> transformPoints(
 
 nlohmann::json wallSceneJson(
   const scene_model::PlaneFit & fit, uint32_t wall_id, const std::string & frame_id,
-  const std::string & source)
+  const std::string & source, const std::vector<WallOpeningRect> & openings)
 {
   auto vec = [](const Vec3 & v) {return nlohmann::json::array({v.x(), v.y(), v.z()});};
   nlohmann::json wall;
@@ -91,12 +92,63 @@ nlohmann::json wallSceneJson(
   nlohmann::json scene;
   scene["frame_id"] = frame_id;
   scene["note"] = "Detected by wall_detector from a live point cloud; wall pose in frame_id. "
-    "walls.pcd (label = wall id) holds the inlier points. Obstacles are not detected (empty).";
+    "walls.pcd (label = wall id) holds the inlier points. Obstacles are not detected (empty); openings[] "
+    "holds rectangular holes found in the scan or taken from a prior map (docs/prior_map.md).";
   scene["source"] = source;
   scene["units"] = "meters";
   scene["walls"] = nlohmann::json::array({wall});
   scene["obstacles"] = nlohmann::json::array();
+  scene["openings"] = nlohmann::json::array();
+  appendOpenings(scene, wall_id, openings, false);
   return scene;
+}
+
+size_t appendOpenings(
+  nlohmann::json & scene, uint32_t wall_id, const std::vector<WallOpeningRect> & openings,
+  bool skip_duplicates, double dup_iou)
+{
+  if (!scene.contains("openings")) {
+    scene["openings"] = nlohmann::json::array();
+  }
+  auto & list = scene["openings"];
+  size_t added = 0;
+  for (const auto & o : openings) {
+    if (skip_duplicates) {
+      bool dup = false;
+      for (const auto & e : list) {
+        if (e.value("parent_wall", ~0u) != wall_id) {
+          continue;
+        }
+        const auto & u = e["uv_on_wall"]["u"];
+        const auto & v = e["uv_on_wall"]["v"];
+        const double iu = std::min(o.u_max, u[1].get<double>()) - std::max(o.u_min, u[0].get<double>());
+        const double iv = std::min(o.v_max, v[1].get<double>()) - std::max(o.v_min, v[0].get<double>());
+        if (iu <= 0.0 || iv <= 0.0) {
+          continue;
+        }
+        const double inter = iu * iv;
+        const double a = (o.u_max - o.u_min) * (o.v_max - o.v_min);
+        const double b = (u[1].get<double>() - u[0].get<double>()) * (v[1].get<double>() - v[0].get<double>());
+        if (inter / (a + b - inter) >= dup_iou) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) {
+        continue;
+      }
+    }
+    nlohmann::json j;
+    j["id"] = list.size();
+    j["parent_wall"] = wall_id;
+    j["kind"] = o.kind;
+    j["name"] = o.name;
+    j["origin"] = o.origin;
+    j["uv_on_wall"] = {{"u", {o.u_min, o.u_max}}, {"v", {o.v_min, o.v_max}}};
+    list.push_back(std::move(j));
+    ++added;
+  }
+  return added;
 }
 
 namespace
@@ -113,7 +165,8 @@ void replaceFile(const std::filesystem::path & tmp, const std::filesystem::path 
 
 std::string writeWallScene(
   const std::string & dir, const scene_model::PlaneFit & fit, const std::vector<Vec3> & points,
-  uint32_t wall_id, const std::string & frame_id, const std::string & source)
+  uint32_t wall_id, const std::string & frame_id, const std::string & source,
+  const std::vector<WallOpeningRect> & openings)
 {
   const std::filesystem::path out(dir);
   std::filesystem::create_directories(out);
@@ -131,7 +184,7 @@ std::string writeWallScene(
     if (!f) {
       throw std::runtime_error("cannot write " + json_tmp.string());
     }
-    f << wallSceneJson(fit, wall_id, frame_id, source).dump(2) << "\n";
+    f << wallSceneJson(fit, wall_id, frame_id, source, openings).dump(2) << "\n";
   }
   replaceFile(json_tmp, out / "wall_scene.json");
   return (out / "wall_scene.json").string();

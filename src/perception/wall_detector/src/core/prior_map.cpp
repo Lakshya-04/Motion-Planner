@@ -633,6 +633,7 @@ nlohmann::json priorMapToWallSceneJson(
 {
   nlohmann::json walls = nlohmann::json::array();
   nlohmann::json obstacles = nlohmann::json::array();
+  nlohmann::json openings = nlohmann::json::object();  // scratch: only its "openings" list is used
   uint32_t next_obstacle = 0;
   for (size_t i = 0; i < map.surfaces.size(); ++i) {
     const auto & s = map.surfaces[i];
@@ -647,7 +648,10 @@ nlohmann::json priorMapToWallSceneJson(
         u0 = std::min(u0, d.dot(f.u)); u1 = std::max(u1, d.dot(f.u));
         v0 = std::min(v0, d.dot(f.v)); v1 = std::max(v1, d.dot(f.v));
       }
-      obstacles.push_back(uvObstacle(next_obstacle++, static_cast<uint32_t>(i), o.kind, s.id, u0, u1, v0, v1, 0.0));
+      WallOpeningRect r;
+      r.kind = o.kind; r.name = s.id; r.origin = "prior";
+      r.u_min = u0; r.u_max = u1; r.v_min = v0; r.v_max = v1;
+      appendOpenings(openings, static_cast<uint32_t>(i), {r}, false);
     }
     for (const auto & b : map.obstacles) {
       const double yaw = b.yaw_deg * kPi / 180.0;
@@ -673,11 +677,12 @@ nlohmann::json priorMapToWallSceneJson(
   nlohmann::json scene;
   scene["frame_id"] = map.frame_id;
   scene["note"] = "Built from a prior map (docs/prior_map.md): a model, not a measurement. Flatness "
-    "figures are 0 by construction. Obstacle kinds: door / window / opening (flush, protrusion 0) and box.";
+    "figures are 0 by construction. Openings (door / window / opening) are in openings[], boxes in obstacles[].";
   scene["source"] = source;
   scene["units"] = "meters";
   scene["walls"] = walls;
   scene["obstacles"] = obstacles;
+  scene["openings"] = openings.contains("openings") ? openings["openings"] : nlohmann::json::array();
   scene["prior_map"] = true;
   scene["warnings"] = map.warnings;
   return scene;
@@ -729,14 +734,16 @@ nlohmann::json mergedWallSceneJson(
 {
   nlohmann::json scene = wallSceneJson(measured, wall_id, frame_id, source);
   scene["note"] = "Measured wall (wall_detector) with the openings of a prior map; see prior_merge.";
-  uint32_t next = 0;
   for (const auto & o : merge.openings) {
     double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
     for (const auto & p : o.uv) {
       u0 = std::min(u0, p[0]); u1 = std::max(u1, p[0]);
       v0 = std::min(v0, p[1]); v1 = std::max(v1, p[1]);
     }
-    scene["obstacles"].push_back(uvObstacle(next++, wall_id, o.kind, prior.id, u0, u1, v0, v1, 0.0));
+    WallOpeningRect r;
+    r.kind = o.kind; r.name = prior.id; r.origin = "prior";
+    r.u_min = u0; r.u_max = u1; r.v_min = v0; r.v_max = v1;
+    appendOpenings(scene, wall_id, {r}, false);
   }
   scene["walls"][0]["prior_merge"] = {
     {"prior_id", prior.id}, {"offset_m", merge.offset_m}, {"angle_deg", merge.angle_deg},
