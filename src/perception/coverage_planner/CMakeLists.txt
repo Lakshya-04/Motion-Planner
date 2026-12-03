@@ -31,6 +31,7 @@ add_library(coverage_planner_core
   src/core/coverage_patterns.cpp
   src/core/coverage_from_scan.cpp
   src/core/surface_patch.cpp
+  src/core/faceted_surface.cpp
   src/core/tool_coverage_profile.cpp
   src/core/coverage_verification.cpp
   src/core/run_scorecard.cpp
@@ -186,6 +187,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_surface_patch test/core/surface_patch_test.cpp)
   target_link_libraries(test_surface_patch coverage_planner_core)
+
+  ament_add_gtest(test_faceted_surface test/core/faceted_surface_test.cpp)
+  target_link_libraries(test_faceted_surface coverage_planner_core)
 
   ament_add_gtest(test_coverage_verification test/core/coverage_verification_test.cpp)
   target_link_libraries(test_coverage_verification coverage_planner_core)
