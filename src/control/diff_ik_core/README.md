@@ -56,8 +56,10 @@ Behaviour of `computeStep`:
   `qd` is zero. `integrate` holds `q` on bad input.
 - One `sigma_threshold` applies to a masked Jacobian whose rows mix metres and radians, so its meaning
   depends on robot scale; `row_scale` (per task row, default 1) puts the rows on a common footing.
-- Position limits: inside `position_margin` of a limit the velocity into it is zeroed (this can
-  deviate from the task, and is counted in `position_limit_hits`). `DiffIkLimits::continuous` flags
+- Position limits: a joint inside `position_margin` of a limit whose solution velocity points into it is removed
+  from the solve (active set) and the task is solved again without it, so the other joints take its share;
+  each such joint is counted in `position_limit_hits`. A final zero of any remaining velocity into a zone is a
+  safety net. `DiffIkLimits::continuous` flags
   joints explicitly; when it is empty a joint is continuous if its range is not positive or is 2*pi or
   more (a revolute joint limited to +-pi must be flagged `false` to get its stop). If `q` starts
   outside a limit, `integrate` cancels only the step further out and does not snap `q` back.

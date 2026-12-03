@@ -110,97 +110,124 @@ DiffIkResult computeStep(
     if (mask[static_cast<size_t>(a)]) {rows[static_cast<size_t>(m++)] = a;}
   }
 
-  // Locked joints (velocity limit 0) leave the solve; weights and row scales go into Jw.
+  // Locked joints (velocity limit 0, or pushed into a position limit: the loop below) leave the solve;
+  // weights and row scales go into Jw.
   JointVector winv = JointVector::Ones(n);
   std::array<bool, kMaxJoints> locked = {};
+  std::array<bool, kMaxJoints> pos_locked = {};
   for (Eigen::Index i = 0; i < n; ++i) {
     if (params.joint_weights.size() != 0) {winv(i) = 1.0 / std::sqrt(params.joint_weights(i));}
     locked[static_cast<size_t>(i)] = hasLimit(limits.qd_max, i) && limits.qd_max(i) == 0.0;
   }
-  RowMatrix Jw(m, n);
-  RowVector vs(m);
-  for (int r = 0; r < m; ++r) {
-    const int a = rows[static_cast<size_t>(r)];
-    const double sc = params.row_scale(a);
-    vs(r) = sc * twist(a);
-    for (Eigen::Index j = 0; j < n; ++j) {
-      Jw(r, j) = locked[static_cast<size_t>(j)] ? 0.0 : sc * J(a, j) * winv(j);
+  // Active set: a joint at (or inside the margin of) a position limit that the solution would drive further
+  // into it is locked and the whole task is solved again without it, so the other joints take its share
+  // instead of the task silently losing it. At most n re-solves.
+  for (Eigen::Index pass = 0; pass <= n; ++pass) {
+    RowMatrix Jw(m, n);  // rebuilt on every active-set pass
+    RowVector vs(m);
+    for (int r = 0; r < m; ++r) {
+      const int a = rows[static_cast<size_t>(r)];
+      const double sc = params.row_scale(a);
+      vs(r) = sc * twist(a);
+      for (Eigen::Index j = 0; j < n; ++j) {
+        Jw(r, j) = locked[static_cast<size_t>(j)] ? 0.0 : sc * J(a, j) * winv(j);
+      }
     }
-  }
 
-  JointVector qd_task = JointVector::Zero(n);
-  Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, kMaxJoints, kMaxJoints> V;
-  Eigen::Matrix<double, Eigen::Dynamic, 1, 0, kMaxJoints, 1> s;
-  res.sigma_min = std::numeric_limits<double>::infinity();
-  if (m > 0) {
-    Eigen::JacobiSVD<RowMatrix> svd(Jw, Eigen::ComputeThinU | Eigen::ComputeThinV);
-    s = svd.singularValues();
-    V = svd.matrixV();
-    res.sigma_min = (n < m) ? 0.0 : s.minCoeff();
-    double lambda2 = 0.0;
-    if (res.sigma_min < params.sigma_threshold && params.sigma_threshold > 0.0) {
-      const double ratio = res.sigma_min / params.sigma_threshold;
-      lambda2 = (1.0 - ratio * ratio) * params.lambda_max * params.lambda_max;
+    JointVector qd_task = JointVector::Zero(n);
+    Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, kMaxJoints, kMaxJoints> V;
+    Eigen::Matrix<double, Eigen::Dynamic, 1, 0, kMaxJoints, 1> s;
+    res.sigma_min = std::numeric_limits<double>::infinity();
+    if (m > 0) {
+      Eigen::JacobiSVD<RowMatrix> svd(Jw, Eigen::ComputeThinU | Eigen::ComputeThinV);
+      s = svd.singularValues();
+      V = svd.matrixV();
+      res.sigma_min = (n < m) ? 0.0 : s.minCoeff();
+      double lambda2 = 0.0;
+      if (res.sigma_min < params.sigma_threshold && params.sigma_threshold > 0.0) {
+        const double ratio = res.sigma_min / params.sigma_threshold;
+        lambda2 = (1.0 - ratio * ratio) * params.lambda_max * params.lambda_max;
+      }
+      res.damping = std::sqrt(lambda2);
+      JointVector qd_w = JointVector::Zero(n);
+      for (Eigen::Index i = 0; i < s.size(); ++i) {
+        const double den = s(i) * s(i) + lambda2;
+        if (s(i) < kRankTol || den < 1e-18) {continue;}
+        qd_w += (s(i) / den) * svd.matrixU().col(i).dot(vs) * V.col(i);
+      }
+      qd_task = winv.asDiagonal() * qd_w;
     }
-    res.damping = std::sqrt(lambda2);
-    JointVector qd_w = JointVector::Zero(n);
-    for (Eigen::Index i = 0; i < s.size(); ++i) {
-      const double den = s(i) * s(i) + lambda2;
-      if (s(i) < kRankTol || den < 1e-18) {continue;}
-      qd_w += (s(i) / den) * svd.matrixU().col(i).dot(vs) * V.col(i);
-    }
-    qd_task = winv.asDiagonal() * qd_w;
-  }
-  for (Eigen::Index i = 0; i < n; ++i) {
-    if (locked[static_cast<size_t>(i)]) {qd_task(i) = 0.0;}
-  }
-
-  // Null-space motion: N qd0 with the TRUE projector of the undamped Jacobian, in weighted
-  // coordinates (remove the components along singular directions above the rank tolerance).
-  JointVector qd_null = JointVector::Zero(n);
-  if (!params.null_space.empty()) {
-    JointVector lo = JointVector::Zero(n), hi = JointVector::Zero(n);
     for (Eigen::Index i = 0; i < n; ++i) {
-      if (!isContinuous(limits, i)) {lo(i) = limits.q_min(i); hi(i) = limits.q_max(i);}
+      if (locked[static_cast<size_t>(i)]) {qd_task(i) = 0.0;}
     }
-    const JointVector qd0 = combinedAscent(params.null_space, q, lo, hi);
-    if (!qd0.allFinite()) {return invalid(n, InputStatus::NonFinite);}
-    JointVector nw(n);
+
+    // Null-space motion: N qd0 with the TRUE projector of the undamped Jacobian, in weighted
+    // coordinates (remove the components along singular directions above the rank tolerance).
+    JointVector qd_null = JointVector::Zero(n);
+    if (!params.null_space.empty()) {
+      JointVector lo = JointVector::Zero(n), hi = JointVector::Zero(n);
+      for (Eigen::Index i = 0; i < n; ++i) {
+        if (!isContinuous(limits, i)) {lo(i) = limits.q_min(i); hi(i) = limits.q_max(i);}
+      }
+      const JointVector qd0 = combinedAscent(params.null_space, q, lo, hi);
+      if (!qd0.allFinite()) {return invalid(n, InputStatus::NonFinite);}
+      JointVector nw(n);
+      for (Eigen::Index i = 0; i < n; ++i) {
+        nw(i) = locked[static_cast<size_t>(i)] ? 0.0 : qd0(i) / winv(i);
+      }
+      for (Eigen::Index i = 0; i < s.size(); ++i) {
+        if (s(i) > params.rank_tolerance) {nw -= V.col(i).dot(nw) * V.col(i);}
+      }
+      qd_null = winv.asDiagonal() * nw;
+      for (Eigen::Index i = 0; i < n; ++i) {
+        if (locked[static_cast<size_t>(i)]) {qd_null(i) = 0.0;}
+      }
+    }
+
+    // Uniform task scaling at the velocity limits.
+    double s_task = 1.0;
     for (Eigen::Index i = 0; i < n; ++i) {
-      nw(i) = locked[static_cast<size_t>(i)] ? 0.0 : qd0(i) / winv(i);
+      if (hasLimit(limits.qd_max, i) && std::abs(qd_task(i)) > limits.qd_max(i)) {
+        s_task = std::min(s_task, limits.qd_max(i) / std::abs(qd_task(i)));
+      }
     }
-    for (Eigen::Index i = 0; i < s.size(); ++i) {
-      if (s(i) > params.rank_tolerance) {nw -= V.col(i).dot(nw) * V.col(i);}
-    }
-    qd_null = winv.asDiagonal() * nw;
+    res.scale = s_task;
+    qd_task *= s_task;
+
+    // Largest share of the null-space motion that still fits under the velocity limits.
+    double t = 1.0;
     for (Eigen::Index i = 0; i < n; ++i) {
-      if (locked[static_cast<size_t>(i)]) {qd_null(i) = 0.0;}
+      const double b = qd_null(i);
+      if (!hasLimit(limits.qd_max, i) || std::abs(b) < 1e-15) {continue;}
+      const double a = qd_task(i);
+      const double room = limits.qd_max(i) - (b > 0.0 ? a : -a);
+      t = std::min(t, std::max(0.0, room) / std::abs(b));
+    }
+    res.null_scale = t;
+    res.qd = qd_task + t * qd_null;
+    bool newly_locked = false;
+    for (Eigen::Index i = 0; i < n; ++i) {
+      if (locked[static_cast<size_t>(i)] || isContinuous(limits, i)) {continue;}
+      const bool into_lo = q(i) <= limits.q_min(i) + limits.position_margin && res.qd(i) < 0.0;
+      const bool into_hi = q(i) >= limits.q_max(i) - limits.position_margin && res.qd(i) > 0.0;
+      if (into_lo || into_hi) {
+        locked[static_cast<size_t>(i)] = true;
+        pos_locked[static_cast<size_t>(i)] = true;
+        newly_locked = true;
+      }
+    }
+    if (!newly_locked) {break;}
+  }
+
+  // Joints removed from the solve for a position limit are reported like the final zone clamp below.
+  for (Eigen::Index i = 0; i < n; ++i) {
+    if (pos_locked[static_cast<size_t>(i)]) {
+      res.qd(i) = 0.0;
+      res.saturation[static_cast<size_t>(i)] = JointSaturation::PositionLimit;
+      ++res.position_limit_hits;
     }
   }
-
-  // Uniform task scaling at the velocity limits.
-  double s_task = 1.0;
-  for (Eigen::Index i = 0; i < n; ++i) {
-    if (hasLimit(limits.qd_max, i) && std::abs(qd_task(i)) > limits.qd_max(i)) {
-      s_task = std::min(s_task, limits.qd_max(i) / std::abs(qd_task(i)));
-    }
-  }
-  res.scale = s_task;
-  qd_task *= s_task;
-
-  // Largest share of the null-space motion that still fits under the velocity limits.
-  double t = 1.0;
-  for (Eigen::Index i = 0; i < n; ++i) {
-    const double b = qd_null(i);
-    if (!hasLimit(limits.qd_max, i) || std::abs(b) < 1e-15) {continue;}
-    const double a = qd_task(i);
-    const double room = limits.qd_max(i) - (b > 0.0 ? a : -a);
-    t = std::min(t, std::max(0.0, room) / std::abs(b));
-  }
-  res.null_scale = t;
-  res.qd = qd_task + t * qd_null;
-
-  // Hard position-limit zones.
+  // Hard position-limit zones (safety net: a joint that is still pushed into its zone).
   const double margin = limits.position_margin;
   for (Eigen::Index i = 0; i < n; ++i) {
     if (isContinuous(limits, i)) {continue;}
