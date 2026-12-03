@@ -42,6 +42,9 @@ public:
     params_.plane.min_inliers = static_cast<size_t>(declare_parameter<int64_t>("min_inliers", 200));
     params_.max_range_m = declare_parameter<double>("max_range_m", 0.0);
     params_.min_inlier_fraction = declare_parameter<double>("min_inlier_fraction", 0.3);
+    detect_openings_ = declare_parameter<bool>("detect_openings", false);
+    opening_params_.cell_m = declare_parameter<double>("opening_cell_m", 0.04);
+    opening_params_.min_size_m = declare_parameter<double>("opening_min_size_m", 0.20);
     publish_collision_ = declare_parameter<bool>("publish_collision_object", false);
     collision_thickness_ = declare_parameter<double>("collision_thickness_m", 0.05);
     collision_id_ = declare_parameter<std::string>("collision_object_id", "detected_wall");
@@ -92,9 +95,14 @@ private:
       return;
     }
     const std::string source = "wall_detector from " + cloud_topic_;
+    std::vector<WallOpeningRect> openings;
+    if (detect_openings_) {
+      openings = detectOpenings(det->fit, det->inlier_points, opening_params_);
+      RCLCPP_INFO(get_logger(), "%zu opening(s) found in the wall", openings.size());
+    }
     try {
       const auto path = writeWallScene(
-        output_dir_, det->fit, det->inlier_points, wall_id_, target_frame_, source);
+        output_dir_, det->fit, det->inlier_points, wall_id_, target_frame_, source, openings);
       RCLCPP_INFO(get_logger(),
         "wall: n = (%.4f, %.4f, %.4f), d = %.4f, %zu of %zu points, rms %.2f mm, u [%.2f, %.2f] v [%.2f, %.2f] -> %s",
         det->fit.normal.x(), det->fit.normal.y(), det->fit.normal.z(),
@@ -105,7 +113,7 @@ private:
       return;
     }
     std_msgs::msg::String text;
-    text.data = wallSceneJson(det->fit, wall_id_, target_frame_, source).dump();
+    text.data = wallSceneJson(det->fit, wall_id_, target_frame_, source, openings).dump();
     scene_pub_->publish(text);
     if (publish_collision_) {
       collision_pub_->publish(collisionObject(det->fit));
@@ -141,6 +149,8 @@ private:
   bool publish_collision_{false};
   double collision_thickness_{0.05};
   WallDetectionParams params_;
+  OpeningDetectionParams opening_params_;
+  bool detect_openings_{false};
   std::vector<scene_model::Vec3> batch_;
   scene_model::Vec3 viewpoint_{scene_model::Vec3::Zero()};
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_;

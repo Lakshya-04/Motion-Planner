@@ -24,7 +24,7 @@ find_package(octomap QUIET)
 find_package(octomap_msgs QUIET)
 
 # core/: ROS-free. Plane fit on a point cloud (scene_model) and the wall_scene.json writer.
-add_library(wall_detector_core src/core/wall_detection.cpp src/core/prior_map.cpp)
+add_library(wall_detector_core src/core/wall_detection.cpp src/core/opening_detection.cpp src/core/prior_map.cpp)
 target_include_directories(wall_detector_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -90,6 +90,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(wall_detection_test test/core/wall_detection_test.cpp)
   target_link_libraries(wall_detection_test wall_detector_core)
+  ament_add_gtest(opening_detection_test test/core/opening_detection_test.cpp)
+  target_link_libraries(opening_detection_test wall_detector_core)
   ament_add_gtest(prior_map_test test/core/prior_map_test.cpp)
   target_compile_definitions(prior_map_test PRIVATE PRIOR_MAP_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   target_link_libraries(prior_map_test wall_detector_core)
