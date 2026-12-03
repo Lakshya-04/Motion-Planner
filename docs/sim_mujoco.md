@@ -92,7 +92,8 @@ name `cartesian_tracking_controller`, from its own `config/cartesian_tracking_co
 order, lift first), `kinematics.base` (`frames.base`), `kinematics.tip` (`frames.flange`, not the contact point) and
 `tool.xyz` / `tool.rpy` (the flange to tcp offset, the profile's `tcp_xyz` / `tcp_rpy`) replaced from the profile
 (the generator helper `cartesian_tracking_overrides`). It claims the velocity command interface and takes a contact pose on
-`/cartesian_tracking_controller/reference_pose`; it has no `FollowJointTrajectory` action and no force input.
+`/cartesian_tracking_controller/reference_pose`; it has no `FollowJointTrajectory` action and no force input, so the launch also starts
+`trajectory_reference_bridge` (`src/control/trajectory_reference_bridge`), which serves the action and feeds the reference topics.
 
 ```bash
 ros2 launch sim_mujoco sim_mujoco.launch.py arm_controller:=cartesian_tracking
@@ -100,13 +101,19 @@ MULTI_STAND_ARM_CONTROLLER=cartesian_tracking bash $(ros2 pkg prefix sim_mujoco)
 ```
 
 `MULTI_STAND_ARM_CONTROLLER=cartesian_tracking` adds `arm_controller:=cartesian_tracking` to the sim launch and writes
-`controller_name: cartesian_tracking_controller` and `follow_action_name: <MULTI_STAND_FOLLOW_ACTION>` (default
-`/cartesian_tracking_controller/follow_joint_trajectory`) into the manager's parameters. Limits, stated plainly: that
-action server does not exist (nothing turns a MoveIt trajectory into `reference_pose` yet), and the manager's
-admittance parameter calls and force-setpoint topic have no counterpart in this controller, so the manager cannot execute a
-stroke through it. What is wired and unit-checked on the host: the launch argument, the controller config, the spawn and the
-manager names. Not run in a simulator (nothing here, not the controller either); whether the velocity interface is
-accepted by the MuJoCo plugin (position and velocity commands are exported) is untested. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
+`controller_name: trajectory_reference_bridge` into the manager's parameters (`MULTI_STAND_FOLLOW_ACTION` adds a
+`follow_action_name` override). The manager's three interfaces then land on the bridge node: its
+`/trajectory_reference_bridge/follow_joint_trajectory` action (the joint trajectory is sampled at the bridge rate, run through forward
+kinematics and the same flange to tcp offset as the controller, and published as `reference_pose` / `reference_twist`; goal
+tolerance, goal time and cancel as in a standard server, tolerances in task space, see the package README), its
+`admittance.selected_axes` parameter and its `target_force_n` topic. The last two are accepted and ignored.
+**There is no force regulation in this path**: contact strokes run position only, at the planned press depth, with
+whatever stiffness the wall and the velocity loop give. A force path needs a force input on the controller (next step,
+not done: a wrench or force-error input that adds a normal-axis twist, or an admittance stage ahead of
+`reference_pose`). What is wired and checked on the host: the launch argument, the controller and bridge config (the bridge gets the
+controller's chain and tool offset), the spawn, the manager names, and the bridge's ROS-free core (13 gtests: sampling, tool
+pose and twist against the Jacobian, tolerance, timeout, cancel). Not run in a simulator, and the bridge node itself was not compiled or run
+(no ROS on the build host); whether the velocity interface is accepted by the MuJoCo plugin (position and velocity commands are exported) is untested. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
 
 What `controller:=jtac` compensates. The plugin's `ft_sensor` is the raw wrench at `tool_mount_link` in
 the sensor axes, with the tool weight. The launch therefore sets the sensor frame and the gravity
