@@ -101,10 +101,10 @@ placeholder limits (lower them at commissioning), the 0.1 s stale-stream timeout
 severities; it is applied after the launch arguments, so it overrides them. Use `use_sim_time` of the manager launch (passed on).
 The same file works standalone: `safety_chain.launch.py params_file:=<path>`.
 
-Status: the manager does not subscribe to the chain. Observe it from outside with
+Status: the manager can observe `/safety_chain/state` behind `safety_chain_enabled` (default false; HOLD pauses at the next segment boundary, ESTOP aborts the task, see [manager_parameters.md](manager_parameters.md)); nothing else subscribes. Observe it from outside with
 `ros2 topic echo /safety_chain/state` (`OK`, `HOLD ...`, `ESTOP ...`, latched) and `/safety_chain/arm_stop`; trip it with
 `ros2 topic pub --once /safety_chain/estop std_msgs/msg/Bool "{data: true}"`; reset with the `~/reset` service. A manager-side
-subscription (pause the mission on `arm_stop`) is future work. Tests: `safety_monitor/test/test_safety_chain_launch.py` (YAML keys
+reaction to `arm_stop` itself (mid-stroke pause) is future work. Tests: `safety_monitor/test/test_safety_chain_launch.py` (YAML keys
 against the node's parameters, topics against the launch defaults, the opt-in argument); the launch itself was not run.
 
 Why a latched `Bool` for the arm stop: it is the least invasive interface. No existing node has to change or link to
