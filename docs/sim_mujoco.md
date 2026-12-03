@@ -113,7 +113,15 @@ not done: a wrench or force-error input that adds a normal-axis twist, or an adm
 `reference_pose`). What is wired and checked on the host: the launch argument, the controller and bridge config (the bridge gets the
 controller's chain and tool offset), the spawn, the manager names, and the bridge's ROS-free core (13 gtests: sampling, tool
 pose and twist against the Jacobian, tolerance, timeout, cancel). Not run in a simulator, and the bridge node itself was not compiled or run
-(no ROS on the build host); whether the velocity interface is accepted by the MuJoCo plugin (position and velocity commands are exported) is untested. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
+(no ROS on the build host); the plugin's per-joint command mode (below) is compiled only in CI and untested in a simulator.
+
+Command mode. The controller claims only `<joint>/velocity`. In the MuJoCo plugin a joint claimed on velocity and not on position
+is in velocity mode: its position set point is advanced by `velocity * dt` each control cycle (like the planar base) and starts
+from the measured position when the mode is entered (no jump). Before this, the set point stayed at the start pose, so the servo
+(kv/kp about 0.1 s) lagged the start by about `0.1 s * velocity` and never closed (a steady offset of centimetres at the tool).
+A joint whose position is claimed (a trajectory controller, or position and velocity together) behaves as before, and with no
+velocity-only controller the plugin is unchanged. The integrated set point is not clamped to joint limits (the MJCF joint range
+still stops the joint). Logic: `include/sim_mujoco/joint_command_mode.hpp`, host gtest `test_joint_command_mode`. Host checks: `test/test_arm_controller_cartesian_tracking.py`.
 
 What `controller:=jtac` compensates. The plugin's `ft_sensor` is the raw wrench at `tool_mount_link` in
 the sensor axes, with the tool weight. The launch therefore sets the sensor frame and the gravity

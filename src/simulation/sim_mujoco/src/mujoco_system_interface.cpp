@@ -145,6 +145,13 @@ CallbackReturn MujocoSystemInterface::on_init(const hardware_interface::Hardware
   state_effort_.assign(n, 0.0);
   command_position_.assign(n, std::numeric_limits<double>::quiet_NaN());
   command_velocity_.assign(n, std::numeric_limits<double>::quiet_NaN());
+  {
+    std::vector<std::string> names;
+    for (const auto & j : info_.joints) {
+      names.push_back(j.name);
+    }
+    command_mode_ = JointCommandMode(names);
+  }
   node_ = rclcpp::Node::make_shared("mujoco_system_" + info_.name);
   raw_pub_ = node_->create_publisher<geometry_msgs::msg::WrenchStamped>(
     "sim_mujoco/ft_raw", rclcpp::SensorDataQoS());
@@ -219,6 +226,17 @@ std::vector<hardware_interface::CommandInterface> MujocoSystemInterface::export_
     out.emplace_back(name, hardware_interface::HW_IF_VELOCITY, &command_velocity_[i]);
   }
   return out;
+}
+
+hardware_interface::return_type MujocoSystemInterface::perform_command_mode_switch(
+  const std::vector<std::string> & start_interfaces, const std::vector<std::string> & stop_interfaces)
+{
+  // A joint claimed on velocity only integrates its position set point (see joint_command_mode.hpp);
+  // it starts from the measured position so there is no jump.
+  for (const size_t i : command_mode_.switchInterfaces(start_interfaces, stop_interfaces)) {
+    command_mode_.seed(i, sim_->position(i));
+  }
+  return hardware_interface::return_type::OK;
 }
 
 CallbackReturn MujocoSystemInterface::on_activate(const rclcpp_lifecycle::State &)
@@ -385,13 +403,18 @@ void MujocoSystemInterface::publishBase(const rclcpp::Time & stamp)
 hardware_interface::return_type MujocoSystemInterface::write(
   const rclcpp::Time &, const rclcpp::Duration & period)
 {
+  const double step_dt = std::min(period.seconds(), kMaxAdvanceS);
   for (size_t i = 0; i < command_position_.size(); ++i) {
+    double pos = command_position_[i];
+    double vel = command_velocity_[i];
     if (noise_.any) {
-      sim_->setCommand(i, noise_.cmd_pos_m[i].step(command_position_[i]),
-        noise_.cmd_vel_m[i].step(command_velocity_[i]));
-    } else {
-      sim_->setCommand(i, command_position_[i], command_velocity_[i]);
+      pos = noise_.cmd_pos_m[i].step(pos);
+      vel = noise_.cmd_vel_m[i].step(vel);
     }
+    if (command_mode_.velocityMode(i)) {
+      pos = command_mode_.integrate(i, vel, step_dt);
+    }
+    sim_->setCommand(i, pos, vel);
   }
   if (gravity_) {
     // Measured positions, like a real arm's feed-forward; skipped until the first read() filled them.

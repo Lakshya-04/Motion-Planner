@@ -72,6 +72,7 @@
 #include <rclcpp_lifecycle/state.hpp>
 
 #include "sim_mujoco/mujoco_sim.hpp"
+#include "sim_mujoco/joint_command_mode.hpp"
 #include "sim_mujoco/signal_model.hpp"
 
 namespace sim_mujoco
@@ -88,6 +89,10 @@ public:
 
   std::vector<hardware_interface::StateInterface> export_state_interfaces() override;
   std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
+
+  hardware_interface::return_type perform_command_mode_switch(
+    const std::vector<std::string> & start_interfaces,
+    const std::vector<std::string> & stop_interfaces) override;
 
   hardware_interface::return_type read(
     const rclcpp::Time & time, const rclcpp::Duration & period) override;
@@ -147,6 +152,7 @@ private:
   std::vector<double> state_effort_;
   std::vector<double> command_position_;
   std::vector<double> command_velocity_;
+  JointCommandMode command_mode_;  ///< velocity-only joints integrate their position set point
   std::array<double, 6> ft_{};
 };
 
