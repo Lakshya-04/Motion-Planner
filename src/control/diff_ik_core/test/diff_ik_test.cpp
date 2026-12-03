@@ -536,6 +536,39 @@ TEST(DiffIk, ZeroVelocityLimitLocksTheJointAndTheOthersDoTheTask)
   EXPECT_LT((J.topRows(2) * s.qd - 0.25 * Eigen::Vector2d(0.02, 0.01)).norm(), 1e-9);
 }
 
+TEST(DiffIk, JointAtItsLowerLimitIsRemovedAndTheOthersKeepReducingTheError)
+{
+  // 7 joints: a prismatic lift (metres, 0..1.5) and six revolute ones, lift at its lower limit.
+  const Chain c = liftArm6();
+  const Eigen::VectorXd q = vec({0.0, 0.3, -1.1, 1.3, -0.8, 1.0, 0.4});
+  const Eigen::MatrixXd J = c.jacobian(q);
+  DiffIkLimits lim = limitsFor(7, 6.28);
+  lim.q_min(0) = 0.0;
+  lim.q_max(0) = 1.5;
+  // a task that the min-norm solution would answer mostly with the lift going down
+  const Eigen::Vector3d v3 = -J.col(0).head<3>().normalized() * 0.05;
+  const Vector6d v = twist(v3(0), v3(1), v3(2), 0, 0, 0);
+  DiffIkParams p;
+  const auto free = computeStep(J, v, kPosOnly, vec({0.5, 0.3, -1.1, 1.3, -0.8, 1.0, 0.4}), lim, p);
+  ASSERT_TRUE(free.valid);
+  ASSERT_LT(free.qd(0), 0.0);   // the lift does take part when it is free
+  const auto r = computeStep(J, v, kPosOnly, q, lim, p);
+  ASSERT_TRUE(r.valid);
+  EXPECT_EQ(r.qd(0), 0.0);
+  EXPECT_EQ(r.saturation[0], JointSaturation::PositionLimit);
+  EXPECT_EQ(r.position_limit_hits, 1);
+  // the other six joints deliver the task (re-solved), not 'min-norm minus the lift share'
+  EXPECT_LT((J.topRows(3) * r.qd - v.head<3>()).norm(), 1e-6);
+  // and a margin keeps it out of the zone as well
+  lim.position_margin = 0.05;
+  const auto m = computeStep(J, v, kPosOnly, vec({0.03, 0.3, -1.1, 1.3, -0.8, 1.0, 0.4}), lim, p);
+  EXPECT_EQ(m.qd(0), 0.0);
+  EXPECT_LT((J.topRows(3) * m.qd - v.head<3>()).norm(), 1e-6);
+  // moving up from the lower limit is still allowed
+  const auto up = computeStep(J, -v, kPosOnly, q, lim, p);
+  EXPECT_GT(up.qd(0), 0.0);
+}
+
 // ---- continuous flag ----
 
 TEST(DiffIk, RevoluteLimitedToPlusMinusPiGetsItsStopWhenFlaggedNotContinuous)
