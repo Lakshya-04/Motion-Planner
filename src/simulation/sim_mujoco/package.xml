@@ -29,6 +29,7 @@
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
   <exec_depend>ft_bridge_hardware</exec_depend>
+  <exec_depend>cartesian_tracking_controller</exec_depend>
   <exec_depend>ft_conditioner</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
