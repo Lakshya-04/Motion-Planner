@@ -101,6 +101,20 @@ independently from the published equations and compared against it on the same a
 direct reuse is wanted. It is a single-threaded Python playground without ros2_control, a hardware path or inertia shaping, so
 it does not replace the planned controller plugin.
 
+**Status of section 8 (what exists now, 2026-12).** Written and host-tested: `joint_impedance_core` (`src/control/joint_impedance_core`,
+ROS-free: the joint impedance law, per-joint torque saturation and slew limit, an optional bias input, a null-space posture
+term with Euclidean or dynamically consistent projector, minimum-jerk target interpolation, a gain ramp for engagement; 17 gtests,
+in the host manifest) and the MuJoCo generator option `effort_actuators` (default off: `<motor>` actuators, `ctrlrange` ==
+`forcerange` == effort limit, no bias; host pytest on the XML and the compiled model) with `sim_mujoco/effort_bias.py`
+(`mj_rne` bias, checked against `qfrc_bias`). Written but **never compiled or run**: the `joint_impedance_controller`
+ros2_control plugin (no Jazzy ros2_control headers were available when it was written; no controller gtest). Already
+there from earlier: per-body `gravcomp` in the generator and `gravity_core` (`docs/gravity_compensation.md`). Not done: the
+MuJoCo plugin does not export an effort command interface or drive motor actuators (so the effort mode cannot be used in a
+launch), a bias publisher node, Gazebo effort interfaces (plan only, `docs/sim_gazebo.md`), the posture term in the plugin
+(needs a Jacobian), task-space impedance, a stability analysis against contact stiffness, the `contact_free` publisher,
+`teleop_bridge`, anything in a simulator. Nothing ran in a simulator and nothing ran on a real arm; a real arm needs an
+effort (torque or current) command interface from its driver, which UR position-mode drivers do not provide.
+
 ## 9. Cobot operation: whole-robot collision monitor and safety layer
 
 Today there is no runtime monitor: collision checks (MoveIt, cuRobo, VAMP) run at plan time on a snapshot, `robot_self_filter`
