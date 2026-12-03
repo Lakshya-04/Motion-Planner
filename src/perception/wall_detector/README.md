@@ -8,9 +8,9 @@ ROS-free core library (`wall_detector_core`) plus a thin ROS node and an optiona
 
 ## Inputs and outputs
 
-- C++ (`wall_detector/core/wall_detection.hpp`): `detectWall(points, params)` returning a `WallDetection`, `transformPoints`, `wallSceneJson`, `writeWallScene`; `WallDetectionParams`.
+- C++ (`wall_detector/core/wall_detection.hpp`): `detectWall(points, params)` returning a `WallDetection`, `transformPoints`, `wallSceneJson`, `writeWallScene`; `WallDetectionParams`. Openings: `detectOpenings(fit, inlier_points)` finds rectangular no-point holes inside the wall's extent (`OpeningDetectionParams`); `wallSceneJson` / `writeWallScene` write them (and a prior map's, see `docs/prior_map.md`) as `openings[]` (`id`, `parent_wall`, `kind`, `name`, `origin`, `uv_on_wall`), which `coverage_planner`'s `loadWallScene` reads. A hole is also what an occluder's shadow looks like; the node parameter `detect_openings` (default false) turns it on.
 - Node `wall_detector_node`: subscribes `cloud_topic` (default `/depth_sensor/points`); publishes `~/wall_scene` (`std_msgs/String`, the scene JSON, transient local) and, with `publish_collision_object`, a `moveit_msgs/CollisionObject`. Writes `wall_scene.json` and `walls.pcd` into `output_dir`.
-- Parameters: `cloud_topic`, `target_frame` (default `base_footprint`), `output_dir`, `wall_id`, `accumulate_frames`, `inlier_threshold`, `ransac_iterations`, `min_inliers`, `max_range_m`, `min_inlier_fraction`, `publish_collision_object`, `collision_thickness_m`, `collision_object_id`.
+- Parameters: `cloud_topic`, `target_frame` (default `base_footprint`), `output_dir`, `wall_id`, `accumulate_frames`, `inlier_threshold`, `ransac_iterations`, `min_inliers`, `max_range_m`, `min_inlier_fraction`, `detect_openings`, `opening_cell_m`, `opening_min_size_m`, `publish_collision_object`, `collision_thickness_m`, `collision_object_id`.
 - Node `octomap_esdf_node` (when octomap is found): polls MoveIt's `/get_planning_scene`, publishes `~/esdf` and `~/esdf_info`; parameters `center`, `dims`, `voxel_size`, `rate_hz`.
 - Launch: `launch/wall_detector.launch.py`.
 
