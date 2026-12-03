@@ -146,6 +146,19 @@ is not (see below). The generator option `gravcomp` takes `True` (default, as de
 `0.0005 * effort`; lift 100 N s/m and 2 kg) chosen so the implicit-fast integrator stays stable at
 2 ms and a 100 Hz controller.
 
+### Effort actuators (opt-in, generator only)
+
+Generator option `effort_actuators=True` (default `False`, the model is then unchanged) replaces the position actuators of the
+commanded joints with `<motor>` actuators: `ctrlrange` equal to `forcerange`, both the joint effort limit, `ctrllimited` and
+`forcelimited` on, gear 1, no bias. That avoids the two traps noted in `docs/development_plan.md` section 8: a default `ctrlrange`
+of +-1 saturates torque commands, and a `biastype="affine"` actuator carries a hidden PD term unless `biasprm` is zero (a `<motor>`
+has `biastype none`). Base actuators stay position actuators. A `<custom>` numeric `sim_mujoco_effort_actuators` marks the model.
+Use it with `gravcomp=False` (or a link list) so the weight is the controller's job; `sim_mujoco/effort_bias.py::bias_torque`
+returns the gravity plus Coriolis torque per joint from `mj_rne` for a bias publisher. **The plugin does not drive these motors
+yet** (it still writes `ctrl = q* + kv/kp v*` and exports no effort command interface), so a launch with this option would not
+behave; the work left is an effort command interface in `MujocoSystemInterface` and a bias topic. Host pytest on the XML and the
+compiled model: `test/test_effort_actuators.py`.
+
 ### Gravity: `gravity_comp:=mujoco|core|none`
 
 | Value | What holds the arm | Use |
