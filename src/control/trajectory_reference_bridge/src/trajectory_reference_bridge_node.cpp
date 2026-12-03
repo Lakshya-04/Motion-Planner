@@ -40,6 +40,11 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
   defaults_.goal_time = declare_parameter<double>("default_goal_time_tolerance", 5.0);
   use_joint_tolerances_ = declare_parameter<bool>("use_joint_tolerances", false);
   joint_state_timeout_ = declare_parameter<double>("joint_state_timeout", 0.5);
+  gate_.enabled = declare_parameter<bool>("gate_enabled", true);
+  gate_.error_low = declare_parameter<double>("gate_error_low", 0.02);
+  gate_.error_high = declare_parameter<double>("gate_error_high", 0.10);
+  gate_.max_goal_wall_time_factor = declare_parameter<double>("max_goal_wall_time_factor", 4.0);
+  diagnostics_timeout_ = declare_parameter<double>("diagnostics_timeout", 0.5);
   // The manager sets this on its controller node (setAdmittanceEngaged) around contact strokes. There is no
   // admittance here: the value is accepted so the call succeeds and nothing else happens.
   declare_parameter<std::vector<bool>>(
@@ -64,6 +69,7 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
   cfg.tool.xyz = Eigen::Vector3d(xyz[0], xyz[1], xyz[2]);
   cfg.tool.rpy = Eigen::Vector3d(rpy[0], rpy[1], rpy[2]);
   cfg.defaults = defaults_;
+  cfg.gate = gate_;
   cfg.twist_dt = std::max(0.5 / rate, 0.002);
   cfg.fk = [this](const Eigen::VectorXd & q, Eigen::Isometry3d & T) {
       return ik_->calculate_link_transform(q, tip_, T);
@@ -79,6 +85,9 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
   js_sub_ = create_subscription<sensor_msgs::msg::JointState>(
     "joint_states", rclcpp::SensorDataQoS(),
     [this](const sensor_msgs::msg::JointState::SharedPtr m) {onJointState(m);});
+  diag_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
+    absolute(controller, "diagnostics"), rclcpp::SystemDefaultsQoS(),
+    [this](const std_msgs::msg::Float64MultiArray::SharedPtr m) {onDiagnostics(m);});
   force_sub_ = create_subscription<std_msgs::msg::Float64>(
     self + "/target_force_n", 10, [this](const std_msgs::msg::Float64::SharedPtr m) {
       if (std::abs(m->data) > 1e-6 && !force_warned_) {
@@ -211,6 +220,32 @@ void TrajectoryReferenceBridgeNode::onJointState(const sensor_msgs::msg::JointSt
   }
 }
 
+void TrajectoryReferenceBridgeNode::onDiagnostics(const std_msgs::msg::Float64MultiArray::SharedPtr msg)
+{
+  // cartesian_tracking_controller: data[1] position error (m), data[2] orientation error (rad), NaN when it has none
+  if (msg->data.size() < 3 || !std::isfinite(msg->data[1]) || !std::isfinite(msg->data[2])) {return;}
+  tracking_.position = msg->data[1];
+  tracking_.orientation = msg->data[2];
+  tracking_stamp_ = get_clock()->now().seconds();
+  tracking_valid_ = true;
+}
+
+const TrackingError * TrajectoryReferenceBridgeNode::trackingError(double now)
+{
+  if (!gate_.enabled) {return nullptr;}
+  if (tracking_valid_ && now - tracking_stamp_ <= diagnostics_timeout_) {
+    diag_warned_ = false;
+    return &tracking_;
+  }
+  if (!diag_warned_) {
+    diag_warned_ = true;
+    RCLCPP_WARN(
+      get_logger(), "no fresh tracking error on the controller's diagnostics topic: the trajectory clock runs "
+      "ungated until one arrives");
+  }
+  return nullptr;
+}
+
 const Eigen::VectorXd * TrajectoryReferenceBridgeNode::measured(double now) const
 {
   return (q_valid_ && now - q_stamp_ <= joint_state_timeout_) ? &q_meas_ : nullptr;
@@ -277,7 +312,7 @@ void TrajectoryReferenceBridgeNode::onTimer()
     finishGoal(exec_->cancel(q));
     return;
   }
-  const Step step = exec_->update(now, q);
+  const Step step = exec_->update(now, q, trackingError(now));
   if (!step.terminal && step.has_reference) {publishReference(step.reference);}
   if (step.state == State::Running) {
     auto fb = std::make_shared<FollowJointTrajectory::Feedback>();
