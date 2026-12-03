@@ -109,6 +109,18 @@ def cartesian_tracking_overrides(base, joints, frames, xacro_args):
     return base
 
 
+def trajectory_reference_bridge_overrides(base, ct_params):
+    """trajectory_reference_bridge's own yaml (dict, edited in place and returned) with the chain and tool offset of the
+    cartesian_tracking_controller parameters `ct_params` (its `ros__parameters`): the bridge must use the very same
+    joints, kinematics base / tip and flange -> tcp offset as the controller, or its references are for another tool."""
+    p = base['trajectory_reference_bridge']['ros__parameters']
+    p['joints'] = list(ct_params['joints'])
+    p['kinematics']['base'] = ct_params['kinematics']['base']
+    p['kinematics']['tip'] = ct_params['kinematics']['tip']
+    p['tool'] = {'xyz': list(ct_params['tool']['xyz']), 'rpy': list(ct_params['tool']['rpy'])}
+    return base
+
+
 def base_motion_options(profile_data):
     """`base_motion` generator option from the profile's `base` block (skid steers like a diff drive)."""
     b = profile_data.get('base', {})

@@ -21,6 +21,7 @@ sys.path.insert(0, str(DESC))
 sys.path.insert(0, str(SIM))
 
 from sim_gazebo import profile as prof  # noqa: E402
+BRIDGE_OVERRIDES = prof.trajectory_reference_bridge_overrides
 
 LAUNCH = (SIM / 'launch' / 'sim.launch.py').read_text()
 SCRIPT = SIM / 'scripts' / 'run_multi_stand_pass.sh'
@@ -105,8 +106,28 @@ def test_pass_script_default_is_unchanged():
     assert _run_case(None).stdout.strip() == '[][combined_arm_lift_controller][]'
 
 
-def test_pass_script_cartesian_tracking_sets_the_manager_action():
+def test_pass_script_cartesian_tracking_points_the_manager_at_the_bridge():
     assert _run_case('cartesian_tracking').stdout.strip() == (
-        '[arm_controller:=cartesian_tracking][cartesian_tracking_controller]'
-        '[    follow_action_name: /cartesian_tracking_controller/follow_joint_trajectory]')
+        '[arm_controller:=cartesian_tracking][trajectory_reference_bridge][]')
     assert _run_case('bogus').returncode == 2
+
+
+def test_launch_starts_the_trajectory_bridge_with_the_controllers_chain():
+    bridge = ROOT / 'src' / 'control' / 'trajectory_reference_bridge'
+    cfg = yaml.safe_load((bridge / 'config' / 'trajectory_reference_bridge.yaml').read_text())
+    assert list(cfg) == ['trajectory_reference_bridge']
+    src = (bridge / 'src' / 'trajectory_reference_bridge_node.cpp').read_text()
+    declared = set(re.findall(r'declare_parameter<[^>]*>(?:>)?\(\s*"([^"]+)"', src))
+    keys = set(_flatten(cfg['trajectory_reference_bridge']['ros__parameters']))
+    assert keys <= declared, sorted(keys - declared)
+    assert "package='trajectory_reference_bridge'" in LAUNCH
+    ct = _cfg()['cartesian_tracking_controller']['ros__parameters']
+    out = BRIDGE_OVERRIDES(cfg, ct)['trajectory_reference_bridge']['ros__parameters']
+    assert out['joints'] == ct['joints']
+    assert out['kinematics']['tip'] == ct['kinematics']['tip']
+    assert out['kinematics']['base'] == ct['kinematics']['base']
+    assert out['tool'] == {'xyz': ct['tool']['xyz'], 'rpy': ct['tool']['rpy']}
+
+
+def test_bridge_is_an_exec_dependency():
+    assert '<exec_depend>trajectory_reference_bridge</exec_depend>' in (SIM / 'package.xml').read_text()

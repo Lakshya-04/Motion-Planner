@@ -46,3 +46,15 @@ def cartesian_tracking_overrides(base, joints, profile):
     p['tool']['xyz'] = [float(v) for v in str(args.get('tcp_xyz', '0 0 0')).split()]
     p['tool']['rpy'] = [float(v) for v in str(args.get('tcp_rpy', '0 0 0')).split()]
     return base
+
+
+def trajectory_reference_bridge_overrides(base, ct_params):
+    """trajectory_reference_bridge's own yaml (dict, edited in place and returned) with the chain and tool offset of the
+    cartesian_tracking_controller parameters `ct_params` (its `ros__parameters`): the bridge must use the very same
+    joints, kinematics base / tip and flange -> tcp offset as the controller."""
+    p = base['trajectory_reference_bridge']['ros__parameters']
+    p['joints'] = list(ct_params['joints'])
+    p['kinematics']['base'] = ct_params['kinematics']['base']
+    p['kinematics']['tip'] = ct_params['kinematics']['tip']
+    p['tool'] = {'xyz': list(ct_params['tool']['xyz']), 'rpy': list(ct_params['tool']['rpy'])}
+    return base
