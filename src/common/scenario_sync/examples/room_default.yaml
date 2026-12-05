@@ -1,0 +1,9 @@
+# Enclosed room: 4 walls + ceiling (+ floor if `floor: true`), x in center +- length/2, y in center +- width/2, z 0..height.
+name: room
+frame_id: odom
+length: 4.0
+width: 3.0
+height: 2.6
+thickness: 0.1
+center: [0.0, 0.0]
+floor: false

@@ -22,6 +22,7 @@
 #include "lifecycle_msgs/msg/state.hpp"
 #include "pluginlib/class_loader.hpp"
 #include "rclcpp/executors/single_threaded_executor.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 
 namespace
@@ -134,6 +135,7 @@ public:
     twist_pub_ = test_node_->create_publisher<geometry_msgs::msg::TwistStamped>(
       "/" + name + "/reference_twist", 10);
     tool_pub_ = test_node_->create_publisher<Float64MultiArray>("/" + name + "/tool_offset", 10);
+    posture_pub_ = test_node_->create_publisher<sensor_msgs::msg::JointState>("/" + name + "/posture_reference", 10);
     diag_sub_ = test_node_->create_subscription<Float64MultiArray>(
       "/" + name + "/diagnostics", 10, [this](const Float64MultiArray::SharedPtr m) {
         diag_ = m->data;
@@ -210,6 +212,14 @@ public:
     tool_pub_->publish(m);
   }
 
+  void posture(const std::vector<double> & v, const std::vector<std::string> & names = kJoints)
+  {
+    sensor_msgs::msg::JointState m;
+    m.name = names;
+    m.position = v;
+    posture_pub_->publish(m);
+  }
+
   void settle()
   {
     for (int i = 0; i < 10; ++i) {
@@ -258,6 +268,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr twist_pub_;
   rclcpp::Publisher<Float64MultiArray>::SharedPtr tool_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr posture_pub_;
   rclcpp::Subscription<Float64MultiArray>::SharedPtr diag_sub_;
   std::map<std::string, hardware_interface::CommandInterface::SharedPtr> cmd_;
   std::vector<hardware_interface::StateInterface::SharedPtr> state_;
@@ -300,8 +311,51 @@ TEST(CartesianTrackingController, ConfiguresAndActivates)
   ASSERT_TRUE(r.activate());
   // nothing received yet: holds and says so
   EXPECT_EQ(norm(r.step()), 0.0);
-  ASSERT_EQ(r.diag().size(), 9u);
+  ASSERT_EQ(r.diag().size(), 10u);
   EXPECT_EQ(r.diag()[0], 1.0);
+}
+
+TEST(CartesianTrackingController, PostureTargetShowsInDiagnosticsAndGoesStale)
+{
+  Kin kin;
+  Rig r("ctc_posture");
+  ASSERT_TRUE(r.configure());
+  r.assign();
+  ASSERT_TRUE(r.activate());
+  r.pose(contactPose(kin, kTool));
+  std::vector<double> target = kQ;
+  target[3] += 0.3;
+  target[5] -= 0.4;
+  r.posture(target);
+  const auto qd = r.step();
+  EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // the contact point stays put whatever the posture term does
+  const auto v = contactTwist(kin, qd);
+  EXPECT_LT(v.norm(), 1e-4);
+
+  // a target that lacks a joint is ignored (the old one stays)
+  r.posture({0.0, 1.0}, {"joint1", "joint2"});
+  r.step();
+  EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // an unknown joint name is ignored too
+  auto bad_names = kJoints;
+  bad_names[2] = "not_a_joint";
+  r.posture(kQ, bad_names);
+  r.step();
+  EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // another order is mapped by name: the same target in swapped order gives the same error
+  auto swapped_names = kJoints;
+  auto swapped = target;
+  std::swap(swapped_names[1], swapped_names[4]);
+  std::swap(swapped[1], swapped[4]);
+  r.posture(swapped, swapped_names);
+  r.step();
+  EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // a stale one disables the term
+  r.skip(1.0);
+  r.pose(contactPose(kin, kTool));
+  r.step();
+  EXPECT_TRUE(std::isnan(r.diag()[9]));
 }
 
 TEST(CartesianTrackingController, RejectsWrongJointOrder)
@@ -332,7 +386,7 @@ TEST(CartesianTrackingController, ConstantTwistMovesJointsAndFillsDiagnostics)
   EXPECT_NEAR(v.tail<3>().norm(), 0.0, 1e-4);
 
   const auto & d = r.diag();
-  ASSERT_EQ(d.size(), 9u);
+  ASSERT_EQ(d.size(), 10u);
   EXPECT_EQ(d[0], 0.0);                 // status Ok
   EXPECT_NEAR(d[1], 0.0, 1e-9);         // reference is the current pose
   EXPECT_NEAR(d[2], 0.0, 1e-9);
@@ -342,8 +396,10 @@ TEST(CartesianTrackingController, ConstantTwistMovesJointsAndFillsDiagnostics)
   EXPECT_TRUE(std::isnan(d[6]));        // force regulation off: its three entries are NaN
   EXPECT_TRUE(std::isnan(d[7]));
   EXPECT_TRUE(std::isnan(d[8]));
-  ASSERT_EQ(r.diagLabels().size(), 9u);
+  ASSERT_EQ(r.diagLabels().size(), 10u);
   EXPECT_EQ(r.diagLabels()[3], "sigma_min");
+  EXPECT_EQ(r.diagLabels()[9], "posture_error");
+  EXPECT_TRUE(std::isnan(d[9]));        // no posture target received
 
   // the opposite twist gives the opposite commands
   r.twist(-0.03, 0.0, 0.0);
