@@ -36,6 +36,16 @@ Both multi-stand pass scripts run it after the score and fail the pass on a coll
 `MULTI_STAND_MAX_COLLISIONS` (default 0). The MuJoCo plugin writes its contact summaries when it shuts down, after the
 pass script scored; run the CLI again on the output directory for the step counts and durations.
 
+## Rooms: the allowed target follows the segment
+
+With several surfaces (an enclosed room, `docs/sim_mujoco.md` "Enclosed room") the pad may touch only the face a segment works on.
+`collision_score.py --room-pass room_pass.json` (found in `RUN_DIR` or `RUN_DIR/data`) reads the face names and builds one rule per
+face: a segment label containing the face name as a word (`room_east_column_3_press`) or `patch_<id>` / `face_<id>` / `surface_<id>`
+allows `^room_<face>(_\d+)?$`. `--target-rule LABEL_RE=TARGET_RE` adds rules in front. A label naming no face, or two, allows any face
+of the room (the force-outside-stage check still applies). The MuJoCo `UNEXPECTED_CONTACT` pair now names the world geom
+(`arm_forearm_link <-> world:room_ceiling`), so a link on the ceiling and on a wall are two events; links, lift and base against any
+face are collisions in every segment. Tested on synthetic logs only (`test_collision_score.py`).
+
 ## Clock fit
 
 The logs are wall clock, the CSVs seconds from the first sample. The scorer shifts the CSV so that most force samples

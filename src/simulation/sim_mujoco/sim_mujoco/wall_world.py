@@ -195,6 +195,9 @@ def load_scene(path, thickness=0.1, wall_ids=None, with_obstacles=True):
     scene = json.loads(text) if path.suffix == '.json' else yaml.safe_load(text)
     skipped = []
     if 'walls' in scene:
+        if scene.get('room'):
+            from sim_mujoco.room_world import room_primitives
+            return room_primitives(scene, wall_ids, with_obstacles), skipped
         return walls_from_scan(scene, thickness, wall_ids, with_obstacles), skipped
     if 'objects' in scene:
         skipped = [f"{o['id']} ({o['type']})" for o in scene['objects']

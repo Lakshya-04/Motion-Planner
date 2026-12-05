@@ -144,3 +144,83 @@ def test_cli_exit_codes_and_merge(tmp_path):
     assert (tmp_path / 'collisions.json').is_file()
     assert subprocess.run(run + ['--max-collisions', '2'], capture_output=True).returncode == 0
     assert subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / 'nothing')], capture_output=True).returncode == 2
+
+
+# ------------------------------------------------------------------ a room: the allowed target follows the segment
+FACES = {0: 'east', 1: 'north', 2: 'west', 3: 'south', 4: 'ceiling'}
+ROOM_MANAGER = [
+    seg('room_east_column_1_press', 40, 4000),
+    seg('room_east_column_1_contact', 70, 28000),
+    seg('room_ceiling_column_1_press', 140, 4000),
+    seg('room_ceiling_column_1_contact', 170, 28000),
+    seg('stow', 190, 3000),
+]
+
+
+def tool_line(t_wall, sim_t, geom):
+    return ('[x] [INFO] [%.9f] [MujocoSystemInterface]: TOOL_CONTACT t=%.3f tool_mount_link <-> %s depth=0.0010 '
+            'force=9.0' % (t_wall, sim_t, geom))
+
+
+def test_face_rules_pick_the_face_a_label_names_and_skip_ambiguous_labels():
+    rules = cs.face_rules(FACES)
+    assert cs._rule_for('room_east_column_3_press', rules) == r'^room_east(_\d+)?$'
+    assert cs._rule_for('ceiling_tile_2_contact', rules) == r'^room_ceiling(_\d+)?$'
+    assert cs._rule_for('patch_1_column_0_press', rules) == r'^room_north(_\d+)?$'
+    assert cs._rule_for('wall_column_4_press', rules) is None            # no face named
+    assert cs._rule_for('east_to_north_transit', rules) is None          # two faces: ambiguous
+    assert cs._rule_for('patch_14_column_0', rules) is None              # patch 14 is not patch 1
+    assert cs._rule_for('northern_lights', rules) is None                # a word, not a face
+
+
+def test_tool_on_the_segments_own_face_is_allowed_and_on_another_face_is_a_collision():
+    rules = cs.face_rules(FACES)
+    sim = [tool_line(W0 + 50, 5, 'room_east'), tool_line(W0 + 150, 6, 'room_ceiling')]
+    res = cs.score(ROOM_MANAGER, sim, target_regex=cs.room_target_regex(FACES), target_rules=rules)
+    assert res['count'] == 0 and res['passed']
+    wrong = [tool_line(W0 + 50, 5, 'room_ceiling'), tool_line(W0 + 150, 6, 'room_east_1'),
+             tool_line(W0 + 160, 7, 'room_floor'), tool_line(W0 + 161, 8, 'room_north')]
+    res = cs.score(ROOM_MANAGER, wrong, target_regex=cs.room_target_regex(FACES), target_rules=rules)
+    pairs = sorted(e['pair'] for e in res['events'])
+    # east_1 is a piece of the east wall (cut by an opening), but the ceiling segment is not on the east wall
+    assert pairs == ['room_ceiling <-> tool_mount_link', 'room_east_1 <-> tool_mount_link',
+                     'room_floor <-> tool_mount_link', 'room_north <-> tool_mount_link']
+    assert {e['segment'] for e in res['events']} == {'room_east_column_1_contact', 'room_ceiling_column_1_contact'}
+    assert all(e['type'] == 'tool_non_target' for e in res['events'])
+
+
+def test_without_rules_the_single_target_regex_is_unchanged():
+    sim = [tool_line(W0 + 50, 5, 'room_east'), tool_line(W0 + 150, 6, 'room_ceiling')]
+    assert cs.score(ROOM_MANAGER, sim)['count'] == 2                   # ^wall_0 matches neither
+    assert cs.score(ROOM_MANAGER, sim, target_regex='^room_')['count'] == 0
+
+
+def test_a_segment_without_a_face_allows_any_face_of_the_room():
+    rules = cs.face_rules(FACES)
+    sim = [tool_line(W0 + 192, 9, 'room_south'), tool_line(W0 + 193, 9, 'room_floor')]
+    res = cs.score(ROOM_MANAGER, sim, target_regex=cs.room_target_regex(FACES), target_rules=rules)
+    assert [e['pair'] for e in res['events']] == ['room_floor <-> tool_mount_link']
+
+
+def test_links_on_the_ceiling_floor_and_walls_are_separate_pairs():
+    sim = ['[x] [WARN] [%.9f] [m]: UNEXPECTED_CONTACT t=1.000 arm_forearm_link <-> world:room_%s [link_world] depth=0.0100'
+           % (W0 + 50 + i, f) for i, f in enumerate(('ceiling', 'floor', 'east'))]
+    res = cs.score(ROOM_MANAGER, sim, target_regex=cs.room_target_regex(FACES), target_rules=cs.face_rules(FACES))
+    assert res['count'] == 3 and {e['type'] for e in res['events']} == {'link_world'}      # no face is exempt for a link
+    assert set(res['by_link_pair']) == {'arm_forearm_link <-> world:room_ceiling', 'arm_forearm_link <-> world:room_east',
+                                        'arm_forearm_link <-> world:room_floor'}
+
+
+def test_cli_room_pass_json_is_picked_up_from_the_run_dir(tmp_path):
+    (tmp_path / 'manager.log').write_text('\n'.join(ROOM_MANAGER) + '\n')
+    (tmp_path / 'sim_launch.log').write_text(tool_line(W0 + 150, 6, 'room_east') + '\n')
+    run = [sys.executable, str(SCRIPT), str(tmp_path)]
+    assert subprocess.run(run, capture_output=True).returncode == 1                  # no room: ^wall_0, east is a collision
+    (tmp_path / 'room_pass.json').write_text(json.dumps({'faces': {str(k): v for k, v in FACES.items()}}))
+    r = subprocess.run(run, capture_output=True, text=True)
+    assert r.returncode == 1 and 'room_east <-> tool_mount_link' in r.stdout          # the ceiling segment is on the east wall
+    (tmp_path / 'sim_launch.log').write_text(tool_line(W0 + 150, 6, 'room_ceiling') + '\n')
+    assert subprocess.run(run, capture_output=True).returncode == 0
+    # an explicit rule is added in front of the room's
+    (tmp_path / 'sim_launch.log').write_text(tool_line(W0 + 150, 6, 'room_east') + '\n')
+    assert subprocess.run(run + ['--target-rule', 'room_ceiling_column=^room_east$'], capture_output=True).returncode == 0

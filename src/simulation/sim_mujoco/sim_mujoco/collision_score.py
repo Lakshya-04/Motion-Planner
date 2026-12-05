@@ -15,6 +15,14 @@ Inputs (all optional, each one adds a kind of event):
                    where it should not be. Used when there is no contacts CSV.
   run.csv.contacts.csv   Gazebo: per sample the force norm and the name of what the tool touches.
 
+Rooms. A room has several surfaces, and the pad may touch only the one a segment is working on. `target_rules` is a list of
+(segment label regex, target regex): the first rule whose regex matches the label of the manager segment an event falls in
+gives the allowed target for that event; with no rule (or between segments) `target_regex` is used. `face_rules` builds
+the rules from a room's face names when a label carries the face (`room_east_column_3_press`, `east_...`, `patch_2_...`,
+`face_4_...`), so the tool on the ceiling during a segment that belongs to the east wall is a collision, as is the tool on
+any face the segment does not name. A label that names no face falls back to `target_regex` (set it to the faces
+that may be touched at all, `room_target_regex`).
+
 Time base. The manager and sim logs are wall clock; the CSVs are seconds from the first sample. `fit_offset` finds the
 shift that puts most of the CSV's force samples inside the stage windows and reports the fraction it got.
 
@@ -88,6 +96,31 @@ def parse_sim_log(lines):
             out['tool'].append(dict(t=w, sim_t=float(m.group(1)), a=m.group(2), b=m.group(3),
                                     depth_m=float(m.group(4)), force_n=float(m.group(5))))
     return out
+
+
+def face_rules(names_by_id):
+    """Rules (label regex, target regex) for the faces of a room: {0: 'east', 4: 'ceiling'} ->
+    a label that contains the face name as a word (`east`, `room_east_column_3_press`) or `patch_<id>` / `face_<id>` /
+    `surface_<id>` / `wall_patch_<id>` allows `^room_<name>(_\\d+)?$` (a wall cut into pieces by an opening has `_1`, `_2`).
+    A label that contains two face names or ids matches no rule: it is ambiguous, so the default target applies."""
+    rules = []
+    for ident, name in names_by_id.items():
+        target = r'^room_%s(_\d+)?$' % re.escape(name)
+        word = r'(?<![A-Za-z])%s(?![A-Za-z])' % re.escape(name)
+        pid = r'(?:patch|face|surface)_?%d(?!\d)' % int(ident)
+        rules.append((word + '|' + pid, target))
+    return rules
+
+
+def room_target_regex(names_by_id):
+    """Any face of the room: the target when no rule applies."""
+    return r'^room_(%s)(_\d+)?$' % '|'.join(re.escape(n) for n in names_by_id.values())
+
+
+def _rule_for(label, rules):
+    """The target regex of the one rule that matches `label`, None for none or for more than one (ambiguous)."""
+    hit = [t for rx, t in rules if re.search(rx, label or '')]
+    return hit[0] if len(hit) == 1 else None
 
 
 def pair_key(a, b):
@@ -190,9 +223,20 @@ def _intervals(samples, gap_s):
 
 def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *, target_regex=r'^wall_0',
           allowed_stages=DEFAULT_STAGES, stage_margin_s=1.0, min_force_n=2.0, step_s=0.01, merge_gap_s=0.5,
-          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0):
+          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, target_rules=()):
     """Classify every contact; see the module docstring. Returns the `collisions` dict."""
     target = re.compile(target_regex)
+    rules = [(rx, tg) for rx, tg in target_rules]
+    compiled = {}
+
+    def target_at(t):
+        """The allowed target at wall time t: the matching rule of the segment t falls in, else the default."""
+        if not rules or t is None:
+            return target
+        tg = _rule_for(_segment_of(t, segs), rules)
+        if tg is None:
+            return target
+        return compiled.setdefault(tg, re.compile(tg))
     segs, trunc = parse_manager_log(manager_lines) if manager_lines is not None else ([], [])
     sim = parse_sim_log(sim_lines) if sim_lines is not None else None
     stage_win = stage_windows(segs, allowed_stages, bridge_gap_s, exit_trail_s)
@@ -221,7 +265,8 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         # the tool against a world geom: the target is allowed (its timing is judged from the force below), the rest not
         tsum = sim['tool_summary']
         for e in sim['tool']:
-            if target.search(e['b']) or target.search(e['a']):
+            tg = target_at(e['t'])
+            if tg.search(e['b']) or tg.search(e['a']):
                 continue
             key = pair_key(e['a'], e['b'])
             st = tsum.get(key, {})
@@ -257,8 +302,9 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
             if contacts_csv:
                 for t, f, ents in rows:
                     w = t + off
+                    tg = target_at(w)
                     for ent in ents:
-                        if not target.search(ent):
+                        if not tg.search(ent):
                             others.setdefault(ent, []).append((w, f))
                     if f > min_force_n and any(target.search(x) for x in ents) and \
                             not _in_windows(w, stage_win, stage_margin_s):
@@ -295,7 +341,7 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         max_penetration_m=max([e['depth_m'] or 0.0 for e in events], default=0.0),
         max_force_n=max([e['force_n'] or 0.0 for e in events], default=0.0),
         by_link_pair=by_pair, by_segment=by_seg, planner_truncation_warnings=len(trunc),
-        allowed=dict(target_regex=target_regex, stages=list(allowed_stages), margin_s=stage_margin_s,
+        allowed=dict(target_regex=target_regex, target_rules=[list(r) for r in rules], stages=list(allowed_stages), margin_s=stage_margin_s,
                      min_force_n=min_force_n, bridge_gap_s=bridge_gap_s, exit_trail_s=exit_trail_s),
         alignment=align, sources=sources, notes=[n for n in notes if n])
 

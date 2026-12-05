@@ -23,7 +23,12 @@ def main(argv=None):
     ap.add_argument('--max-collisions', type=int, default=0)
     ap.add_argument('--merge-verify', action='store_true', help='write collisions into RUN_DIR/verify_result.json')
     ap.add_argument('--out', help='write the collisions JSON here (default RUN_DIR/collisions.json)')
-    ap.add_argument('--target-regex', default=r'^wall_0', help='name of the surface the tool may touch')
+    ap.add_argument('--target-regex', default=None,
+                    help='name of the surface the tool may touch (default ^wall_0; with a room: any face of it)')
+    ap.add_argument('--room-pass', metavar='FILE', help='room_pass.json of a room run (default: RUN_DIR/room_pass.json or '
+                    'RUN_DIR/data/room_pass.json when there is one): the tool may touch only the face a segment names')
+    ap.add_argument('--target-rule', action='append', default=[], metavar='LABEL_RE=TARGET_RE',
+                    help='segment label regex = allowed target regex, first match wins (before the room\'s own rules)')
     ap.add_argument('--stages', default=','.join(cs.DEFAULT_STAGES), help='segment stages where tool-on-target is allowed')
     ap.add_argument('--stage-margin-s', type=float, default=1.0)
     ap.add_argument('--bridge-gap-s', type=float, default=5.0, help='stage windows closer than this are one window')
@@ -44,8 +49,21 @@ def main(argv=None):
     if not (mlog or slog or csv_path or contacts):
         print(f'collision_score: no manager.log, sim_launch.log or run.csv in {d}', file=sys.stderr)
         return 2
+    rules = []
+    for r in a.target_rule:
+        if '=' not in r:
+            ap.error(f'--target-rule wants LABEL_RE=TARGET_RE, got {r!r}')
+        rules.append(tuple(r.split('=', 1)))
+    room_file = a.room_pass or path('room_pass.json') or path(os.path.join('data', 'room_pass.json'))
+    target_regex = a.target_regex
+    if room_file:
+        with open(room_file) as f:
+            names = {int(k): v for k, v in json.load(f)['faces'].items()}
+        rules += cs.face_rules(names)
+        target_regex = target_regex or cs.room_target_regex(names)
+    target_regex = target_regex or r'^wall_0'
     res = cs.score(cs.load_lines(mlog) if mlog else None, cs.load_lines(slog) if slog else None, csv_path, contacts,
-                   target_regex=a.target_regex, allowed_stages=tuple(a.stages.split(',')),
+                   target_regex=target_regex, target_rules=rules, allowed_stages=tuple(a.stages.split(',')),
                    stage_margin_s=a.stage_margin_s, min_force_n=a.min_force_n, step_s=a.step_s,
                    max_collisions=a.max_collisions, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s)
     with open(a.out or os.path.join(d, 'collisions.json'), 'w') as f:
