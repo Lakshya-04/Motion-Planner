@@ -24,6 +24,7 @@
   <depend>rclcpp</depend>
   <depend>rclcpp_lifecycle</depend>
   <depend>realtime_tools</depend>
+  <depend>semantic_components</depend>
   <depend>std_msgs</depend>
   <depend>urdf</depend>
 

@@ -21,9 +21,10 @@ const char * const kRefNames[13] = {
   "twist.linear.x", "twist.linear.y", "twist.linear.z",
   "twist.angular.x", "twist.angular.y", "twist.angular.z"};
 
-const char * const kDiagLabels[6] = {
+constexpr size_t kDiagSize = 9;
+const char * const kDiagLabels[kDiagSize] = {
   "status", "position_error", "orientation_error", "sigma_min", "twist_scale",
-  "joint_limit_margin"};
+  "joint_limit_margin", "normal_force", "force_speed", "force_offset"};
 
 template<typename T>
 void declareIfMissing(rclcpp_lifecycle::LifecycleNode & node, const std::string & name, const T & v)
@@ -61,6 +62,10 @@ CartesianTrackingController::state_interface_configuration() const
   for (const auto & j : joints_) {
     config.names.push_back(j + "/" + hardware_interface::HW_IF_POSITION);
   }
+  if (ft_sensor_) {
+    const auto ft = ft_sensor_->get_state_interface_names();
+    config.names.insert(config.names.end(), ft.begin(), ft.end());
+  }
   return config;
 }
 
@@ -89,6 +94,22 @@ controller_interface::CallbackReturn CartesianTrackingController::on_init()
     declareIfMissing(n, "plane.kp_tilt", 2.0);
     declareIfMissing(n, "plane.max_linear", 0.02);
     declareIfMissing(n, "plane.max_angular", 0.1);
+    // Normal-force regulation, off while force.kp and force.ki are 0. ft_sensor.name is the semantic
+    // ForceTorqueSensor name, as in JTAC; the wrench is read in tool axes with +Z into the wall.
+    declareIfMissing(n, "ft_sensor.name", std::string(""));
+    declareIfMissing(n, "force.kp", 0.0);
+    declareIfMissing(n, "force.ki", 0.0);
+    declareIfMissing(n, "force.target_n", 10.0);
+    declareIfMissing(n, "force.deadband_n", 1.0);
+    declareIfMissing(n, "force.max_speed", 0.01);
+    declareIfMissing(n, "force.max_offset", 0.02);
+    declareIfMissing(n, "force.filter_tau", 0.05);
+    declareIfMissing(n, "force.contact_force_n", 0.5);
+    declareIfMissing(n, "force.free_space_speed", 0.002);
+    declareIfMissing(n, "force.release_speed", 0.01);
+    declareIfMissing(n, "force.reading_offset_n", 0.0);
+    declareIfMissing(n, "force.normal_tool_axis", std::vector<double>{0.0, 0.0, 1.0});
+    declareIfMissing(n, "force.gate_on_phase", true);
     declareIfMissing(n, "sigma_threshold", 0.05);
     declareIfMissing(n, "lambda_max", 0.1);
     declareIfMissing(n, "joint_weights", std::vector<double>{});
@@ -230,6 +251,42 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
     tp.max_angular_twist = node.get_parameter("max_angular_twist").as_double();
     tp.dt = 1.0 / static_cast<double>(get_update_rate());
 
+    diff_ik_core::NormalForceParams fp;
+    fp.kp = node.get_parameter("force.kp").as_double();
+    fp.ki = node.get_parameter("force.ki").as_double();
+    fp.target_force_n = node.get_parameter("force.target_n").as_double();
+    fp.deadband_n = node.get_parameter("force.deadband_n").as_double();
+    fp.max_speed = node.get_parameter("force.max_speed").as_double();
+    fp.max_offset = node.get_parameter("force.max_offset").as_double();
+    fp.filter_tau = node.get_parameter("force.filter_tau").as_double();
+    fp.contact_force_n = node.get_parameter("force.contact_force_n").as_double();
+    fp.free_space_speed = node.get_parameter("force.free_space_speed").as_double();
+    fp.release_speed = node.get_parameter("force.release_speed").as_double();
+    if (const auto err = diff_ik_core::validate(fp); !err.empty()) {
+      return fail("force." + err);
+    }
+    force_target_param_ = fp.target_force_n;
+    force_reading_offset_ = node.get_parameter("force.reading_offset_n").as_double();
+    force_gate_on_phase_ = node.get_parameter("force.gate_on_phase").as_bool();
+    const auto axis = node.get_parameter("force.normal_tool_axis").as_double_array();
+    if (axis.size() != 3 ||
+      Eigen::Vector3d(axis[0], axis[1], axis[2]).norm() < 1e-6 ||
+      !std::isfinite(Eigen::Vector3d(axis[0], axis[1], axis[2]).norm()))
+    {
+      return fail("force.normal_tool_axis needs three finite values, not all zero");
+    }
+    force_axis_tool_ = Eigen::Vector3d(axis[0], axis[1], axis[2]).normalized();
+    ft_sensor_.reset();
+    force_reg_.reset();
+    if (fp.enabled()) {
+      const auto ft_name = node.get_parameter("ft_sensor.name").as_string();
+      if (ft_name.empty()) {
+        return fail("force.kp / force.ki need ft_sensor.name (the F/T sensor's state interfaces)");
+      }
+      ft_sensor_ = std::make_unique<semantic_components::ForceTorqueSensor>(ft_name);
+      force_reg_ = std::make_unique<diff_ik_core::NormalForceRegulator>(fp);
+    }
+
     const auto xyz = node.get_parameter("tool.xyz").as_double_array();
     const auto rpy = node.get_parameter("tool.rpy").as_double_array();
     if (xyz.size() != 3 || rpy.size() != 3) {
@@ -267,6 +324,8 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
   twist_in_.writeFromNonRT(Input<6>{});
   plane_in_.writeFromNonRT(Input<7>{});
   tool_in_.writeFromNonRT(Input<6>{});
+  target_force_in_.writeFromNonRT(Input<1>{});
+  phase_in_.writeFromNonRT(Input<1>{});
 
   pose_sub_ = node.create_subscription<geometry_msgs::msg::PoseStamped>(
     "~/reference_pose", rclcpp::SystemDefaultsQoS(),
@@ -318,13 +377,36 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
       tool_in_.writeFromNonRT(in);
     });
 
+  // Same topic name as JTAC's, so the manager's target_force_n reaches this controller too. Reliable and
+  // transient-local, because the contact phase is sent once per stroke and a late joiner needs the last one.
+  target_force_sub_ = node.create_subscription<std_msgs::msg::Float64>(
+    "~/target_force_n", rclcpp::QoS(1).reliable().transient_local(),
+    [this](const std_msgs::msg::Float64::SharedPtr m) {
+      if (!std::isfinite(m->data) || m->data < 0.0) {
+        RCLCPP_WARN(get_node()->get_logger(), "target_force_n must be finite and >= 0, ignored");
+        return;
+      }
+      Input<1> in;
+      in.v = {m->data};
+      in.seq = ++target_force_seq_;
+      target_force_in_.writeFromNonRT(in);
+    });
+  phase_sub_ = node.create_subscription<std_msgs::msg::Bool>(
+    "~/contact_phase", rclcpp::QoS(1).reliable().transient_local(),
+    [this](const std_msgs::msg::Bool::SharedPtr m) {
+      Input<1> in;
+      in.v = {m->data ? 1.0 : 0.0};
+      in.seq = ++phase_seq_;
+      phase_in_.writeFromNonRT(in);
+    });
+
   diag_pub_ = node.create_publisher<std_msgs::msg::Float64MultiArray>(
     "~/diagnostics", rclcpp::SystemDefaultsQoS());
   rt_diag_ = std::make_unique<realtime_tools::RealtimePublisher<std_msgs::msg::Float64MultiArray>>(
     diag_pub_);
-  rt_diag_->msg_.data.assign(6, kNaN);
-  rt_diag_->msg_.layout.dim.resize(6);
-  for (size_t i = 0; i < 6; ++i) {
+  rt_diag_->msg_.data.assign(kDiagSize, kNaN);
+  rt_diag_->msg_.layout.dim.resize(kDiagSize);
+  for (size_t i = 0; i < kDiagSize; ++i) {
     rt_diag_->msg_.layout.dim[i].label = kDiagLabels[i];
     rt_diag_->msg_.layout.dim[i].size = 1;
     rt_diag_->msg_.layout.dim[i].stride = 1;
@@ -369,6 +451,14 @@ controller_interface::CallbackReturn CartesianTrackingController::on_activate(
   seen_plane_ = plane_in_.readFromNonRT()->seq;
   seen_tool_ = tool_in_.readFromNonRT()->seq;
   have_pose_ = have_twist_ = have_plane_ = false;
+  std::fill(std::begin(force_diag_), std::end(force_diag_), kNaN);
+  if (force_reg_) {
+    force_reg_->reset();
+    if (!ft_sensor_->assign_loaned_state_interfaces(state_interfaces_)) {
+      RCLCPP_ERROR(get_node()->get_logger(), "F/T sensor state interfaces not found");
+      return controller_interface::CallbackReturn::ERROR;
+    }
+  }
   for (auto & c : command_interfaces_) {
     if (c.get_interface_name() == hardware_interface::HW_IF_VELOCITY) {
       (void)c.set_value(0.0);
@@ -380,6 +470,9 @@ controller_interface::CallbackReturn CartesianTrackingController::on_activate(
 controller_interface::CallbackReturn CartesianTrackingController::on_deactivate(
   const rclcpp_lifecycle::State &)
 {
+  if (ft_sensor_) {
+    ft_sensor_->release_interfaces();
+  }
   for (auto & c : command_interfaces_) {
     if (c.get_interface_name() == hardware_interface::HW_IF_VELOCITY) {
       (void)c.set_value(0.0);
@@ -443,8 +536,52 @@ void CartesianTrackingController::applyToolOffset(const rclcpp::Time &)
   tracker_->setToolOffset(off);
 }
 
+void CartesianTrackingController::releaseForce()
+{
+  if (force_reg_) {
+    force_reg_->reset();
+  }
+  std::fill(std::begin(force_diag_), std::end(force_diag_), kNaN);
+}
+
+void CartesianTrackingController::applyForce(
+  const rclcpp::Time & time, const Eigen::Isometry3d & flange, diff_ik_core::TrackerReference & ref)
+{
+  (void)time;
+  if (!force_reg_) {
+    return;
+  }
+  // pressing force as JTAC reads it: the wrench is in tool axes and +Z is into the wall, so force.z < 0 presses
+  geometry_msgs::msg::Wrench w;
+  ft_sensor_->get_values_as_message(w);
+  const double force = -w.force.z + force_reading_offset_;
+
+  const auto * tf = target_force_in_.readFromRT();
+  const double target = tf->seq != 0 ? tf->v[0] : force_target_param_;
+  const bool phase = !force_gate_on_phase_ || phase_in_.readFromRT()->v[0] > 0.5;
+  force_reg_->setTarget(target);
+
+  const auto out = force_reg_->step(force, phase, tracker_->params().dt);
+  if (out.active) {
+    force_diag_[0] = out.filtered_force;
+    force_diag_[1] = out.speed;
+    force_diag_[2] = out.offset;
+  } else {
+    std::fill(std::begin(force_diag_), std::end(force_diag_), kNaN);
+  }
+  if (out.offset == 0.0 && out.speed == 0.0) {
+    return;
+  }
+  // into-wall direction from the measured contact frame (flange * tool offset)
+  const auto contact = diff_ik_core::toolPoseFromFlange(flange, tracker_->toolOffset());
+  const Eigen::Vector3d n = (contact.linear() * force_axis_tool_).normalized();
+  ref.pose.translation() += out.offset * n;
+  ref.twist.head<3>() += out.speed * n;
+}
+
 void CartesianTrackingController::hold(Status status, const Eigen::VectorXd & q, bool q_valid)
 {
+  releaseForce();
   if (!holding_ && q_valid) {
     hold_q_ = q;
     holding_ = true;
@@ -479,6 +616,9 @@ void CartesianTrackingController::publishDiagnostics(
   d[3] = out ? out->sigma_min : kNaN;
   d[4] = out ? out->twist_scale : kNaN;
   d[5] = out ? out->joint_limit_margin : kNaN;
+  d[6] = out ? force_diag_[0] : kNaN;
+  d[7] = out ? force_diag_[1] : kNaN;
+  d[8] = out ? force_diag_[2] : kNaN;
   rt_diag_->unlockAndPublish();
 }
 
@@ -554,6 +694,8 @@ controller_interface::return_type CartesianTrackingController::update_and_write_
       plane = m;
     }
   }
+
+  applyForce(time, flange, ref);
 
   const auto out = tracker_->step(q_, jac_, flange, ref, plane);
   if (!out.ok()) {

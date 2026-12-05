@@ -1,6 +1,6 @@
 # trajectory_reference_bridge
 
-Serves the `follow_joint_trajectory` action the manipulation manager calls and turns the joint trajectory into Cartesian references for `cartesian_tracking_controller` (`reference_pose`, `reference_twist`). The controller has no trajectory action and no force input; this node is the missing bridge between the two.
+Serves the `follow_joint_trajectory` action the manipulation manager calls and turns the joint trajectory into Cartesian references for `cartesian_tracking_controller` (`reference_pose`, `reference_twist`). The controller has no trajectory action; this node is the missing bridge between the two.
 
 ## Tier
 
@@ -21,7 +21,7 @@ Tolerances are in task space on purpose: the controller tracks the contact pose,
 
 The manager (`manipulation_manager_node.cpp`) takes everything from one name, `controller_name`: the action `/<name>/follow_joint_trajectory`, the topic `/<name>/target_force_n` (`std_msgs/Float64`, contact strokes) and parameter calls on `/<name>` (`admittance.selected_axes`, a bool array, set around contact strokes). Point `controller_name` at this node (`trajectory_reference_bridge`, what `MULTI_STAND_ARM_CONTROLLER=cartesian_tracking` does): the action is served, the parameter is declared and accepted, the topic is subscribed.
 
-**There is no force regulation in this path.** `admittance.selected_axes` and `target_force_n` are accepted and ignored (one warning each time a non-zero value arrives), so a contact stroke runs position only, to the planned press depth. Nothing here, and nothing in `cartesian_tracking_controller`, measures or regulates a contact force. Next step, not done: a force input on the controller (for example a wrench topic and a normal-axis twist from a force error, or an admittance stage that shifts `reference_pose`), then forward `target_force_n` to it.
+**Force regulation lives in the controller.** This node has none of its own. It forwards `target_force_n` to `/<controller_name>/target_force_n` and publishes the contact phase (`std_msgs/Bool`, true while any axis of `admittance.selected_axes` is true) to `/<controller_name>/contact_phase`, both reliable and transient-local. `cartesian_tracking_controller` acts on them only when its `force.kp` / `force.ki` are above 0 and an F/T sensor is configured (default: off, so a contact stroke runs position only, to the planned press depth). See the controller README, "Normal-force regulation".
 
 ## Parameters
 
