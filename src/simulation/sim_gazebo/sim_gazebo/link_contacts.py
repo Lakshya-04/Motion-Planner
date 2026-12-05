@@ -5,7 +5,11 @@ injection) and scripts/link_contact_log.py (the logging node).
 
 gz-sim has no world-level contact topic: contacts come from `contact` sensors, one per collision. `inject_contact_sensors`
 adds one to every collision of the robot description (all links: base, lift stages, arm links, tool mount, tool). Each
-publishes only while its collision touches something. `LinkContactLog` turns the messages into the raw lines the
+publishes only while its collision touches something. A link joined by a fixed joint is normally lumped into its parent by
+the URDF to SDF conversion, which renames its collision (`<parent>_fixed_joint_lump__<child>_collision`), so a sensor naming
+the plain collision would never bind: the fixed joint of every link with a collision is therefore preserved, as the tool mount's
+and the F/T sensor's already are (gazebo_tags.xacro), and the names stay `<link>_collision`. The node's startup check catches
+what still does not bind. `LinkContactLog` turns the messages into the raw lines the
 collision scorer reads (sim_mujoco/collision_score.py: UNEXPECTED_CONTACT, TOOL_CONTACT and their SUMMARY lines):
 
   robot link against a world body            UNEXPECTED_CONTACT ... [link_world]
@@ -22,7 +26,7 @@ import re
 import xml.etree.ElementTree as ET
 
 TOOL_LINK = 'tool_tip_link'
-SENSOR_RATE_HZ = 20.0
+SENSOR_RATE_HZ = 100.0   # the sensors' own rate; a graze of 10 ms or more is seen, idle sensors publish nothing
 TOPIC_PREFIX = '/link_contacts'
 
 
@@ -43,6 +47,16 @@ def inject_contact_sensors(urdf_text, rate_hz=SENSOR_RATE_HZ, skip=(TOOL_LINK,),
     otherwise; DART never reports adjacent links of a joint)."""
     root = ET.fromstring(urdf_text)
     sensors = []
+    kept = {g.get('reference') for g in root.findall('gazebo')
+            if g.find('preserveFixedJoint') is not None and g.find('disableFixedJointLumping') is not None}
+    with_col = {l.get('name') for l in root.findall('link') if l.find('collision') is not None}
+    for j in root.findall('joint'):
+        child = j.find('child')
+        if j.get('type') == 'fixed' and child is not None and child.get('link') in with_col \
+                and child.get('link') not in skip and j.get('name') not in kept:
+            g = ET.SubElement(root, 'gazebo', reference=j.get('name'))
+            ET.SubElement(g, 'preserveFixedJoint').text = 'true'
+            ET.SubElement(g, 'disableFixedJointLumping').text = 'true'
     for link in root.findall('link'):
         name = link.get('name')
         if name in skip:
@@ -104,6 +118,8 @@ class LinkContactLog:
 
     def __init__(self, robot, ignore=(), gap_s=0.5, period_s=1.0 / SENSOR_RATE_HZ, tool_link=TOOL_LINK):
         self.robot, self.ignore, self.gap_s, self.period_s, self.tool = robot, tuple(ignore), gap_s, period_s, tool_link
+        self.robot_seen = False
+        self.foreign = set()   # first name component of contacts that involve no robot collision (robot_name mismatch)
         self.pairs = {}   # key -> dict(a, b, kind, last, active_s, depth, force, onsets)
 
     def classify(self, label1, robot1, label2, robot2):
@@ -120,6 +136,10 @@ class LinkContactLog:
         for c in msg.contacts:
             r1, l1 = parse_collision(c.collision1.name, self.robot)
             r2, l2 = parse_collision(c.collision2.name, self.robot)
+            if r1 or r2:
+                self.robot_seen = True
+            elif self.robot:
+                self.foreign.add(c.collision1.name.split('::')[0])   # a robot sensor never reports two world bodies
             if not (r1 or r2) or l1 == l2 or ignored(l1, l2, self.ignore):
                 continue   # two world bodies, or a link on its own collision
             kind, a, b = self.classify(l1, r1, l2, r2)
@@ -159,6 +179,30 @@ class LinkContactLog:
         if tool:
             out.append('TOOL_CONTACT_SUMMARY ' + ' '.join(item(p, True) for p in tool))
         return out
+
+
+def prefix_status(log):
+    """'ok' (a robot collision was seen), 'none_seen' (no contact yet) or 'mismatch:<names>' (contacts came from the robot's
+    sensors but none carries robot_name: wrong prefix, so every pair is read as two world bodies and dropped)."""
+    if log.robot_seen:
+        return 'ok'
+    return 'mismatch:' + ','.join(sorted(log.foreign)) if log.foreign else 'none_seen'
+
+
+def missing_topics(gz_topic_list, topics):
+    """Sensor topics absent from the output of `gz topic -l` (a contact sensor advertises its topic when it is created, so a
+    missing one never bound to its collision)."""
+    have = {ln.strip() for ln in gz_topic_list.splitlines()}
+    return [t for t in topics if t not in have]
+
+
+def check_line(injected, live, missing, prefix):
+    """Sensor liveness: injected sensors, those whose gz topic exists (live is None when it could not be checked)."""
+    return (f'LINK_CONTACT_CHECK injected={injected} live={"unknown" if live is None else live} '
+            f'silent_sensors={",".join(missing) if missing else "none"} robot_prefix={prefix}')
+
+
+CHECK = re.compile(r'LINK_CONTACT_CHECK injected=(\d+) live=(\d+|unknown) silent_sensors=(\S+) robot_prefix=(\S+)')
 
 
 def header_line(n_sensors, self_collide):

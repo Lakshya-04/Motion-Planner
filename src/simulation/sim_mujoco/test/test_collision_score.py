@@ -188,3 +188,23 @@ def test_gazebo_tool_lines_replace_the_csv_others_column(tmp_path):
            'force=3.00' % (W0 + 20)]
     res = cs.score(MANAGER, sim, None, str(p))
     assert res['count'] == 1 and res['events'][0]['source'] == 'sim_log'
+
+
+def _gz_check(self_collide='true', check='injected=30 live=30 silent_sensors=none robot_prefix=ok'):
+    ln = '[x] [INFO] [%.9f] [link_contact_log]: ' % (W0 + 50)
+    out = [ln + 'LINK_CONTACT_LOG sensors=30 self_collide=%s' % self_collide]
+    return out + ([ln + 'LINK_CONTACT_CHECK ' + check] if check else [])
+
+
+def test_verified_needs_a_live_log_with_self_contact_on():
+    assert cs.score(MANAGER, _gz_check())['verified'] is True
+    r = cs.score(MANAGER, _gz_check(check=None))
+    assert r['verified'] is False and 'liveness' in r['unverified_reasons'][0]
+    r = cs.score(MANAGER, _gz_check(check='injected=30 live=28 silent_sensors=/a,/b robot_prefix=ok'))
+    assert not r['verified'] and '/a,/b' in r['unverified_reasons'][0]
+    r = cs.score(MANAGER, _gz_check(check='injected=30 live=30 silent_sensors=none robot_prefix=mismatch:x'))
+    assert not r['verified'] and 'robot_name' in r['unverified_reasons'][0]
+    r = cs.score(MANAGER, _gz_check(self_collide='false'))
+    assert not r['verified'] and r['unverified_reasons'] == ['robot self-contact not measured (link_contacts_self_collide is off)']
+    assert not cs.score(MANAGER, None)['verified']      # no link log at all
+    assert cs.score(MANAGER, SIM)['verified'] is True   # MuJoCo link scan

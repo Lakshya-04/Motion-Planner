@@ -35,6 +35,7 @@ _UNEXP = re.compile(r'UNEXPECTED_CONTACT t=([\d.]+) (\S+) <-> (\S+) \[(\w+)\] de
 _TOOL = re.compile(r'TOOL_CONTACT t=([\d.]+) (\S+) <-> (\S+) depth=([\d.]+) force=(-?[\d.]+)')
 _SUMMARY_ITEM = re.compile(r'(\S+) <-> (\S+) (?:\[(\w+)\] )?steps=(\d+) max_depth=([\d.]+) m(?: max_force=([\d.]+) N)?;')
 _LINK_LOG = re.compile(r'LINK_CONTACT_LOG sensors=(\d+) self_collide=(true|false)')
+_LINK_CHECK = re.compile(r'LINK_CONTACT_CHECK injected=(\d+) live=(\d+|unknown) silent_sensors=(\S+) robot_prefix=(\S+)')
 _TRUNC = re.compile(r"collision truncation at link pair '([^']*)' <-> '([^']*)'")
 
 
@@ -298,6 +299,7 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         notes.append('no arm-link contact log (no MuJoCo link scan, no Gazebo link_contact_log): arm, lift and base '
                      'against the scene are not measured')
 
+    unverified = gazebo_link_log_gaps(link_log, sim_lines)
     events.sort(key=lambda e: (e['t'] is None, e['t'] or 0.0))
     by_pair, by_seg = {}, {}
     for e in events:
@@ -316,7 +318,37 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         by_link_pair=by_pair, by_segment=by_seg, planner_truncation_warnings=len(trunc),
         allowed=dict(target_regex=target_regex, stages=list(allowed_stages), margin_s=stage_margin_s,
                      min_force_n=min_force_n, bridge_gap_s=bridge_gap_s, exit_trail_s=exit_trail_s),
-        alignment=align, sources=sources, notes=[n for n in notes if n])
+        alignment=align, sources=sources, notes=[n for n in notes if n],
+        # a zero is only a measured zero when every sensor could report (Gazebo link log); MuJoCo runs have no reasons here
+        verified=not unverified, unverified_reasons=unverified)
+
+
+def gazebo_link_log_gaps(link_log, sim_lines):
+    """Reasons a Gazebo run's zero is not proof. link_log: the parsed LINK_CONTACT_LOG header or None. A run with a MuJoCo
+    link summary (no header) has none; a run with neither log, or a header without a clean liveness check, does."""
+    if link_log is None:
+        if any('UNEXPECTED_CONTACT_SUMMARY' in ln for ln in sim_lines or ()):
+            return []
+        return ['no link contact log (header LINK_CONTACT_LOG absent): arm, lift and base against the scene not measured']
+    out = []
+    if not link_log['self_collide']:
+        out.append('robot self-contact not measured (link_contacts_self_collide is off)')
+    check = None
+    for ln in sim_lines or ():
+        m = _LINK_CHECK.search(ln)
+        if m:
+            check = m.groups()   # the last one: it is repeated at shutdown
+    if check is None:
+        out.append('sensor liveness unknown (no LINK_CONTACT_CHECK line)')
+    else:
+        inj, live, silent, prefix = check
+        if live == 'unknown':
+            out.append('sensor liveness unknown (gz topic list not available)')
+        elif silent != 'none' or int(live) < int(inj):
+            out.append(f'silent sensors, {int(inj) - int(live)} of {inj} never bound: {silent}')
+        if prefix.startswith('mismatch'):
+            out.append(f'robot_name mismatch ({prefix}): contacts are being dropped')
+    return out
 
 
 def merge_into_verify(verify, collisions):

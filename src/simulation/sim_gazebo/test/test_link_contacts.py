@@ -47,7 +47,7 @@ def test_every_collision_gets_a_sensor_and_the_tool_is_skipped():
     gz = root.findall('gazebo')
     assert len(gz) == 4 and {g.get('reference') for g in gz} == {'base_link', 'arm_link'}
     sens = gz[2].find('sensor')
-    assert sens.get('type') == 'contact' and sens.find('update_rate').text == '20'
+    assert sens.get('type') == 'contact' and sens.find('update_rate').text == '100'
     assert sens.find('contact/collision').text == 'arm_extra' and sens.find('contact/topic').text == '/link_contacts/arm_link_1'
     assert len({g.find('sensor').get('name') for g in gz}) == 4
     assert len(lc.bridge_args(sensors)) == 4 and lc.bridge_args(sensors)[0].endswith('Contacts[gz.msgs.Contacts')
@@ -84,7 +84,7 @@ def test_robot_pair_is_self_and_both_sensors_count_once():
     assert len(log.feed(a, 5.0)) == 1
     assert log.feed(b, 5.003) == []
     p = log.pairs['arm_link <-> base_link']
-    assert p['kind'] == 'self' and p['active_s'] == pytest.approx(0.05)
+    assert p['kind'] == 'self' and p['active_s'] == pytest.approx(0.01)
 
 
 def test_two_world_bodies_and_designed_contacts_are_not_logged():
@@ -116,7 +116,7 @@ def test_lines_round_trip_through_the_scorer():
     by = {e['pair']: e for e in res['events']}
     assert set(by) == {'arm_link <-> lift_link', 'obstacle_0 <-> tool_tip_link'}   # the target wall_0 is allowed
     assert by['arm_link <-> lift_link']['type'] == 'self' and by['arm_link <-> lift_link']['depth_m'] == pytest.approx(0.003)
-    assert by['arm_link <-> lift_link']['duration_s'] == pytest.approx(0.15, abs=0.011)
+    assert by['arm_link <-> lift_link']['duration_s'] == pytest.approx(0.11, abs=0.011)
     assert by['obstacle_0 <-> tool_tip_link']['force_n'] == pytest.approx(12.0)
     assert not any('no arm-link contact log' in n for n in res['notes'])
 
@@ -124,3 +124,42 @@ def test_lines_round_trip_through_the_scorer():
 def test_header_line_parses():
     m = lc.HEADER.search(lc.header_line(31, False))
     assert m and m.group(1) == '31' and m.group(2) == 'false'
+
+
+LUMPED = """<robot name="r">
+  <link name="base_link"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
+  <link name="mid_link"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
+  <link name="bare_link"/>
+  <link name="kept_link"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
+  <joint name="j_mid" type="fixed"><parent link="base_link"/><child link="mid_link"/></joint>
+  <joint name="j_bare" type="fixed"><parent link="base_link"/><child link="bare_link"/></joint>
+  <joint name="j_kept" type="fixed"><parent link="base_link"/><child link="kept_link"/></joint>
+  <joint name="j_rev" type="revolute"><parent link="mid_link"/><child link="base_link"/></joint>
+  <gazebo reference="j_kept"><preserveFixedJoint>true</preserveFixedJoint>
+    <disableFixedJointLumping>true</disableFixedJointLumping></gazebo>
+</robot>"""
+
+
+def test_fixed_joints_of_links_with_collisions_are_preserved_so_names_do_not_change():
+    out, _ = lc.inject_contact_sensors(LUMPED)
+    pres = [g.get('reference') for g in ET.fromstring(out).findall('gazebo')
+            if g.find('preserveFixedJoint') is not None]
+    assert sorted(pres) == ['j_kept', 'j_mid']   # not j_bare (no collision), j_rev (not fixed); j_kept is not doubled
+
+
+def test_missing_topics_and_check_line():
+    listing = '/clock\n/link_contacts/base_link\n/tool_contact/contacts\n'
+    miss = lc.missing_topics(listing, ['/link_contacts/base_link', '/link_contacts/arm_link'])
+    assert miss == ['/link_contacts/arm_link']
+    m = lc.CHECK.search(lc.check_line(2, 1, miss, 'ok'))
+    assert m.groups() == ('2', '1', '/link_contacts/arm_link', 'ok')
+    assert lc.CHECK.search(lc.check_line(2, None, [], 'none_seen')).group(2) == 'unknown'
+
+
+def test_prefix_mismatch_is_detected_and_ok_once_a_robot_collision_is_seen():
+    log = lc.LinkContactLog('r')
+    assert lc.prefix_status(log) == 'none_seen'
+    assert log.feed(msg(contact('robotX::arm_link::c', 'wall_0::l::c')), 1.0) == []   # nothing carries 'r'
+    assert lc.prefix_status(log).startswith('mismatch:robotX')
+    log.feed(msg(contact('r::arm_link::c', 'wall_0::l::c')), 2.0)
+    assert lc.prefix_status(log) == 'ok'

@@ -451,7 +451,7 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz_plan_file', default_value='', description='coverage_output.json the manager executes (plan columns)'),
         DeclareLaunchArgument('rviz_wall_scene', default_value='', description='wall_scene.json for the wall display (default: wall_scene)'),
         DeclareLaunchArgument('link_contact_log', default_value='true',
-                              description='true: a gz contact sensor on every robot collision (20 Hz, publishes only in contact) '
+                              description='true: a gz contact sensor on every robot collision (100 Hz, publishes only in contact) '
                                           'and link_contact_log.py, which prints UNEXPECTED_CONTACT / TOOL_CONTACT lines for '
                                           'collision_score.py (docs/collision_scorer.md)'),
         DeclareLaunchArgument('link_contacts_self_collide', default_value='false',

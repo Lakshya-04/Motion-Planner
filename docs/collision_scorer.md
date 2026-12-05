@@ -54,7 +54,7 @@ Gazebo: the recorder's `run.csv.contacts.csv` has what the tool touches and the 
 rest (code `sim_gazebo/link_contacts.py`, node `scripts/link_contact_log.py`, on by default, `link_contact_log:=false` turns it off):
 
 - gz-sim has no world-level contact topic; contacts come from `contact` sensors, one per collision. `sim.launch.py` injects one
-  into the robot description for every `<collision>` of every link (base, lift stages, arm links, tool mount; update rate 20 Hz,
+  into the robot description for every `<collision>` of every link (base, lift stages, arm links, tool mount; update rate 100 Hz,
   published only while touching), bridges each to `/link_contacts/<link>`, and starts the node. The tool tip keeps its own sensor
   (`/tool_contact/contacts`), which the node also reads.
 - The node prints one raw line per onset (new onset after 0.5 s without contact): `UNEXPECTED_CONTACT` for a link against a
@@ -67,9 +67,26 @@ rest (code `sim_gazebo/link_contacts.py`, node `scripts/link_contact_log.py`, on
 - Robot link against robot link needs `link_contacts_self_collide:=true` (model `self_collide`); gz skips self contact otherwise, and
   DART never reports the two links of one joint. It is off by default because it changes the physics; the scorer notes it when off.
 
-Not verified in a simulator: that the sensors bind to the collision names the URDF to SDF conversion produces (unnamed
-collisions are assumed `<link>_collision`, `_1`, ...; links lumped through fixed joints are assumed renamed by sdformat), that
-`self_collide` leaves the controllers working, and the real message rate and cost with about 30 sensors.
+Silent-zero guards:
+
+- Links joined by a fixed joint are lumped into their parent by the URDF to SDF conversion, which renames the collision
+  (`<parent>_fixed_joint_lump__<child>_collision`), so a sensor naming the plain collision would never bind. The injection
+  preserves the fixed joint of every link that has a collision (as `gazebo_tags.xacro` already does for the tool mount and
+  the F/T sensor), so the names stay `<link>_collision`.
+- The node checks at startup (every 5 s, up to 12 times) which injected sensor topics are missing from `gz topic -l` (a contact
+  sensor advertises its topic when created; it publishes messages only in contact, so silence alone proves nothing), and logs
+  `LINK_CONTACT_CHECK injected=N live=M silent_sensors=.. robot_prefix=ok|none_seen|mismatch:..`, again at shutdown. A robot_name
+  that does not match the contact names (every pair would be dropped as two world bodies) is logged as an error.
+- `collisions.json` has `verified` and `unverified_reasons`. A Gazebo zero is `verified: false` when the header is absent, the
+  check line is missing or says unknown, a sensor never bound, the prefix mismatches, or `link_contacts_self_collide` is off
+  ('robot self-contact not measured'). MuJoCo runs with the link scan are unaffected.
+- Self contact: `link_contacts_self_collide:=true` (for a pass script: `MULTI_STAND_LAUNCH_ARGS='link_contacts_self_collide:=true'`)
+  sets the model `self_collide`. It is off by default because it changes the physics and nobody has run the controllers with it;
+  without it a Gazebo run is never `verified`. Room runs should turn it on once a sim run shows the controllers still work.
+
+Not verified in a simulator: that the preserved fixed joints keep the sensors bound (the check line shows it), that
+`self_collide` leaves the controllers working, that DART reports non-adjacent robot pairs, that `gz topic -l` lists a sensor
+topic before its first message, and the cost of about 30 sensors at 100 Hz (they publish only in contact).
 
 ## Existing runs (read only)
 
