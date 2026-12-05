@@ -17,6 +17,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 
@@ -73,7 +74,6 @@ private:
   bool q_valid_ = false;
 
   std::shared_ptr<GoalHandle> active_;
-  bool force_warned_ = false;
 
   rclcpp_action::Server<FollowJointTrajectory>::SharedPtr server_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
@@ -82,6 +82,8 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr diag_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr force_sub_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr force_pub_;   // to the controller's ~/target_force_n
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr phase_pub_;      // to the controller's ~/contact_phase
   rclcpp::TimerBase::SharedPtr timer_;
   OnSetParametersCallbackHandle::SharedPtr param_cb_;
 };

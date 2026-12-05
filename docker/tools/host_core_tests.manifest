@@ -14,7 +14,7 @@ lib | tool_calibration | src/common/tool_calibration/include |  | core_types |
 lib | ros_adapters | src/common/ros_adapters/include |  | core_types | -lyaml-cpp
 lib | force_core | src/common/force_core/include | src/common/force_core/src/bias_tracker.cpp src/common/force_core/src/contact_free_gate.cpp src/common/force_core/src/force_limiter.cpp src/common/force_core/src/force_stage_fsm.cpp src/common/force_core/src/force_stage_sequencer.cpp src/common/force_core/src/payload_excitation.cpp src/common/force_core/src/wrench_conditioning.cpp | core_types | -pthread
 lib | teleop_core | src/common/teleop_core/include | src/common/teleop_core/src/jog_limiter.cpp src/common/teleop_core/src/jog_shaper.cpp src/common/teleop_core/src/teleop_mode_manager.cpp |  | 
-lib | diff_ik_core | src/control/diff_ik_core/include | src/control/diff_ik_core/src/diff_ik.cpp src/control/diff_ik_core/src/jacobian_quality.cpp src/control/diff_ik_core/src/null_space_costs.cpp src/control/diff_ik_core/src/pose_error.cpp src/control/diff_ik_core/src/tool_correction.cpp src/control/diff_ik_core/src/cartesian_tracker.cpp |  |
+lib | diff_ik_core | src/control/diff_ik_core/include | src/control/diff_ik_core/src/diff_ik.cpp src/control/diff_ik_core/src/jacobian_quality.cpp src/control/diff_ik_core/src/null_space_costs.cpp src/control/diff_ik_core/src/pose_error.cpp src/control/diff_ik_core/src/tool_correction.cpp src/control/diff_ik_core/src/cartesian_tracker.cpp src/control/diff_ik_core/src/normal_force_regulator.cpp |  |
 lib | joint_impedance_core | src/control/joint_impedance_core/include | src/control/joint_impedance_core/src/joint_impedance.cpp |  | 
 lib | trajectory_reference_bridge_core | src/control/trajectory_reference_bridge/include | src/control/trajectory_reference_bridge/src/bridge_core.cpp | diff_ik_core | 
 lib | gravity_core | src/control/gravity_core/include | src/control/gravity_core/src/gravity_model.cpp src/control/gravity_core/src/urdf_loader.cpp |  | -ltinyxml2
@@ -56,6 +56,7 @@ test | joint_impedance_test | joint_impedance_core | src/control/joint_impedance
 test | gravity_model_test | gravity_core | src/control/gravity_core/test/gravity_model_test.cpp | 
 test | jacobian_quality_test | diff_ik_core | src/control/diff_ik_core/test/jacobian_quality_test.cpp | 
 test | posture_test | diff_ik_core | src/control/diff_ik_core/test/posture_test.cpp |
+test | normal_force_regulator_test | diff_ik_core | src/control/diff_ik_core/test/normal_force_regulator_test.cpp |
 test | pose_error_test | diff_ik_core | src/control/diff_ik_core/test/pose_error_test.cpp |
 test | tool_correction_test | diff_ik_core | src/control/diff_ik_core/test/tool_correction_test.cpp |
 test | bridge_core_test | trajectory_reference_bridge_core diff_ik_core | src/control/trajectory_reference_bridge/test/bridge_core_test.cpp | -Isrc/control/diff_ik_core/test

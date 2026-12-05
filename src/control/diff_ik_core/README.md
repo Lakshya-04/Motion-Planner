@@ -128,7 +128,7 @@ const auto next = diff_ik_core::integrate(q, qd, r.qd, dt, lim);
 
 ## Tests
 
-Six gtest executables (`jacobian_quality_test`, `diff_ik_test`, `pose_error_test`,
+Eight gtest executables (`normal_force_regulator_test` for `normal_force_regulator.hpp`, a force-error PI on the contact normal with filter, deadband, clamps, gate and release; see `docs/ft_sensing.md`; `jacobian_quality_test`, `diff_ik_test`, `pose_error_test`,
 `tool_correction_test`, `cartesian_tracker_test`, `posture_test`, `diff_ik_alloc_test`) with a generic DH chain helper in `test/chain_helper.hpp` (analytic geometric Jacobian, checked
 against finite differences): planar 2R and 3R against the analytic inverse, spatial 6R and 7R,
 self-motion that leaves the twist unchanged, a path through a singularity (bounded joint velocity,

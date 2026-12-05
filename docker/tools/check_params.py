@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep the parameters of the manager, reachability, stand_navigator, coverage_planner and wall_detector nodes and their documentation in step.
 
-Two checks, per package:
+Two checks, per package (`declareIfMissing(node, "name", default)` counts as a declaration):
 
  1. Every parameter the package's C++ or Python declares (`declare_parameter<T>("name", ...)`, `self.declare_parameter('name', ...)`) must show up as a
     word in the package's config yaml, launch files or README, or in docs/ (any *.md). A parameter
@@ -38,6 +38,7 @@ PACKAGES = {
     "coverage_planner": "src/perception/coverage_planner",
     "wall_detector": "src/perception/wall_detector",
     "safety_monitor": "src/control/safety_monitor",
+    "cartesian_tracking_controller": "src/control/cartesian_tracking_controller",
 }
 CODE_DIRS = ("src", "include", "apps")
 CODE_EXT = (".cpp", ".hpp", ".h", ".cc")
@@ -47,6 +48,8 @@ ALLOWLIST = os.path.join(os.path.dirname(__file__), "check_params_allowlist.txt"
 
 # declare_parameter / declare_parameter<T> / declare_parameter<std::vector<double>>(  first-argument...
 DECL = re.compile(r"\bdeclare_parameters?\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\(\s*([^,)]*)", re.S)
+# declareIfMissing(node, "name", default): the controllers' helper around declare_parameter, name is the second argument
+DECL_IF_MISSING = re.compile(r"\bdeclareIfMissing\s*\(\s*[^,]*,\s*([^,)]*)", re.S)
 LITERAL = re.compile(r'^\s*["\']([^"\']+)["\']\s*$')
 
 
@@ -76,7 +79,7 @@ def declared(pkg_dir):
     for sub, exts in sources:
         for path in walk(os.path.join(pkg_dir, sub), exts):
             text = strip_comments(read(path), path.endswith(PY_EXT))
-            for m in DECL.finditer(text):
+            for m in list(DECL.finditer(text)) + list(DECL_IF_MISSING.finditer(text)):
                 arg = m.group(1).strip()
                 lit = LITERAL.match(arg)
                 rel = os.path.relpath(path, ROOT)
