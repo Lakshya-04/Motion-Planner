@@ -16,7 +16,6 @@ find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(realtime_tools REQUIRED)
-find_package(semantic_components REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(urdf REQUIRED)
 
@@ -38,7 +37,6 @@ ament_target_dependencies(cartesian_tracking_controller PUBLIC
   rclcpp
   rclcpp_lifecycle
   realtime_tools
-  semantic_components
   std_msgs
   urdf
 )
@@ -55,7 +53,7 @@ install(TARGETS cartesian_tracking_controller
 
 ament_export_include_directories(include)
 ament_export_libraries(cartesian_tracking_controller)
-ament_export_dependencies(controller_interface diff_ik_core hardware_interface pluginlib rclcpp_lifecycle realtime_tools semantic_components)
+ament_export_dependencies(controller_interface diff_ik_core hardware_interface pluginlib rclcpp_lifecycle realtime_tools)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
