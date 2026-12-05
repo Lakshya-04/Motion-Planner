@@ -23,7 +23,34 @@ double limitScale(double norm, double limit)
 CartesianTracker::CartesianTracker(TrackerParams params)
 : params_(std::move(params))
 {
+  if (params_.posture.gain > 0.0) {
+    // continuous joints wrap: as in the position stop, explicit flags or else derived from the range
+    std::vector<bool> cont = params_.limits.continuous;
+    if (cont.empty()) {
+      for (Eigen::Index i = 0; i < params_.limits.q_min.size(); ++i) {
+        cont.push_back(!isLimitedJoint(params_.limits.q_min(i), params_.limits.q_max(i)));
+      }
+    }
+    posture_ = std::make_shared<JointPostureCost>(
+      params_.posture.gain, params_.posture.max_speed, params_.ik.joint_weights, std::move(cont));
+    params_.ik.null_space.push_back({posture_, 1.0});
+  }
   reset();
+}
+
+void CartesianTracker::setPostureTarget(const JointRef & target)
+{
+  if (!posture_) {return;}
+  if (target.size() != params_.limits.q_min.size()) {
+    posture_->clearTarget();
+    return;
+  }
+  posture_->setTarget(target);
+}
+
+void CartesianTracker::clearPostureTarget()
+{
+  if (posture_) {posture_->clearTarget();}
 }
 
 void CartesianTracker::reset()
@@ -113,6 +140,7 @@ TrackerOutput CartesianTracker::step(
   out.manipulability = jq.manipulability;
   out.joint_limit_margin = jointLimitMargin(q, params_.limits.q_min, params_.limits.q_max);
   out.task_scale = out.twist_scale * ik.scale;
+  if (posture_ && posture_->active()) {out.posture_error = posture_->error(q).norm();}
 
   const IntegrateResult next = integrate(q, qd_prev_, ik.qd, params_.dt, params_.limits);
   if (!next.valid) {
