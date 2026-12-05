@@ -88,8 +88,6 @@ def declared(pkg_dir):
                     names.setdefault(lit.group(1), rel)
                 else:
                     dynamic.append((rel, " ".join(arg.split())))
-            for m in DECL_IF_MISSING.finditer(text):
-                names.setdefault(m.group(1).strip('"'), os.path.relpath(path, ROOT))
     return names, dynamic
 
 
