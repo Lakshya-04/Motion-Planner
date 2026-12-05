@@ -5,11 +5,10 @@ injection) and scripts/link_contact_log.py (the logging node).
 
 gz-sim has no world-level contact topic: contacts come from `contact` sensors, one per collision. `inject_contact_sensors`
 adds one to every collision of the robot description (all links: base, lift stages, arm links, tool mount, tool). Each
-publishes only while its collision touches something. A link joined by a fixed joint is normally lumped into its parent by
-the URDF to SDF conversion, which renames its collision (`<parent>_fixed_joint_lump__<child>_collision`), so a sensor naming
-the plain collision would never bind: the fixed joint of every link with a collision is therefore preserved, as the tool mount's
-and the F/T sensor's already are (gazebo_tags.xacro), and the names stay `<link>_collision`. The node's startup check catches
-what still does not bind. `LinkContactLog` turns the messages into the raw lines the
+publishes only while its collision touches something. A link joined by a fixed joint is lumped into its parent by
+the URDF to SDF conversion, which renames its collision (`<parent>_fixed_joint_lump__<child>_collision`); the sensor goes on
+the surviving link with that name, computed from the URDF's fixed-joint tree (the lumping is not changed: preserving a joint
+whose child has no inertial breaks the spawn). The node's startup check catches what still does not bind. `LinkContactLog` turns the messages into the raw lines the
 collision scorer reads (sim_mujoco/collision_score.py: UNEXPECTED_CONTACT, TOOL_CONTACT and their SUMMARY lines):
 
   robot link against a world body            UNEXPECTED_CONTACT ... [link_world]
@@ -30,47 +29,67 @@ SENSOR_RATE_HZ = 100.0   # the sensors' own rate; a graze of 10 ms or more is se
 TOPIC_PREFIX = '/link_contacts'
 
 
+LUMP = '_fixed_joint_lump__'
+
+
 def collision_names(link):
-    """SDF names gz-sim gets for the <collision> elements of a URDF <link> (an unnamed one is link_collision, then
-    link_collision_1, ...; a name attribute is kept)."""
+    """SDF names gz-sim gets for the <collision> elements of a URDF <link> before any lumping (an unnamed one is
+    link_collision, then link_collision_1, ...; a name attribute is kept)."""
     out = []
     for i, c in enumerate(link.findall('collision')):
         out.append(c.get('name') or (f'{link.get("name")}_collision' + (f'_{i}' if i else '')))
     return out
 
 
-def inject_contact_sensors(urdf_text, rate_hz=SENSOR_RATE_HZ, skip=(TOOL_LINK,), self_collide=False):
-    """-> (urdf with a contact sensor per collision, [dict(link, collision, topic)]).
+def lumped_collision(link_name, collision, parent_joint, preserved):
+    """-> (surviving link, SDF collision name) after the URDF to SDF conversion.
 
+    sdformat lumps the child of every fixed joint into its parent (children first, so a chain accumulates) unless the joint
+    carries preserveFixedJoint and disableFixedJointLumping, or its parent is the `world` link; the child's collision then
+    lives on the parent as `<parent>_fixed_joint_lump__<child collision name>`. parent_joint: {child: (joint, parent,
+    type)}. The lumping itself is left as the description has it (a massless link cannot be preserved: sdformat drops
+    the model)."""
+    cur, name = link_name, collision
+    while cur in parent_joint:
+        joint, parent, typ = parent_joint[cur]
+        if typ != 'fixed' or joint in preserved or parent == 'world':
+            break
+        name = f'{parent}{LUMP}{name}'
+        cur = parent
+    return cur, name
+
+
+def inject_contact_sensors(urdf_text, rate_hz=SENSOR_RATE_HZ, skip=(TOOL_LINK,), self_collide=False):
+    """-> (urdf with a contact sensor per collision, [dict(link, collision, topic, on)]).
+
+    The sensor sits on the link that survives lumping, named by the collision's real SDF name (lumped_collision); `link` is
+    the URDF link the collision came from (the topic and sensor names use it). The description's lumping is not changed.
     skip: links that already have a sensor (the tool tip: /tool_contact/contacts, read by the same node).
     self_collide: also set the model's self_collide, so robot links can touch each other (gz ignores self contact
     otherwise; DART never reports adjacent links of a joint)."""
     root = ET.fromstring(urdf_text)
     sensors = []
-    kept = {g.get('reference') for g in root.findall('gazebo')
-            if g.find('preserveFixedJoint') is not None and g.find('disableFixedJointLumping') is not None}
-    with_col = {l.get('name') for l in root.findall('link') if l.find('collision') is not None}
+    preserved = {g.get('reference') for g in root.findall('gazebo')
+                 if g.find('preserveFixedJoint') is not None and g.find('disableFixedJointLumping') is not None}
+    parent_joint = {}
     for j in root.findall('joint'):
-        child = j.find('child')
-        if j.get('type') == 'fixed' and child is not None and child.get('link') in with_col \
-                and child.get('link') not in skip and j.get('name') not in kept:
-            g = ET.SubElement(root, 'gazebo', reference=j.get('name'))
-            ET.SubElement(g, 'preserveFixedJoint').text = 'true'
-            ET.SubElement(g, 'disableFixedJointLumping').text = 'true'
+        if j.find('child') is not None and j.find('parent') is not None:
+            parent_joint[j.find('child').get('link')] = (j.get('name'), j.find('parent').get('link'), j.get('type'))
     for link in root.findall('link'):
         name = link.get('name')
         if name in skip:
             continue
         for i, col in enumerate(collision_names(link)):
+            on, sdf_name = lumped_collision(name, col, parent_joint, preserved)
             topic = f'{TOPIC_PREFIX}/{name}' + (f'_{i}' if i else '')
-            g = ET.SubElement(root, 'gazebo', reference=name)
+            g = ET.SubElement(root, 'gazebo', reference=on)
             s = ET.SubElement(g, 'sensor', name=f'lc_{name}_{i}', type='contact')
             ET.SubElement(s, 'always_on').text = 'true'
             ET.SubElement(s, 'update_rate').text = f'{rate_hz:g}'
             c = ET.SubElement(s, 'contact')
             ET.SubElement(c, 'topic').text = topic
-            ET.SubElement(c, 'collision').text = col
-            sensors.append(dict(link=name, collision=col, topic=topic))
+            ET.SubElement(c, 'collision').text = sdf_name
+            sensors.append(dict(link=name, collision=sdf_name, topic=topic, on=on))
     if self_collide:
         g = ET.SubElement(root, 'gazebo')
         ET.SubElement(g, 'self_collide').text = 'true'
@@ -88,6 +107,8 @@ def parse_collision(scoped, robot):
         return False, scoped or 'unknown'
     # collision names of lumped links carry the parent's prefix: parent_fixed_joint_lump__child_collision
     if parts[0] == robot and len(parts) >= 2:
+        if len(parts) >= 3 and LUMP in parts[2]:   # the survivor is the lump root: name the link the collision came from
+            return True, re.sub(r'_collision(_\d+)?$', '', parts[2].split(LUMP)[-1])
         return True, parts[1]
     return False, parts[0]
 

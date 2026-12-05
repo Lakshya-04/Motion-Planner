@@ -129,25 +129,119 @@ def test_header_line_parses():
     assert m and m.group(1) == '31' and m.group(2) == 'false'
 
 
-LUMPED = """<robot name="r">
-  <link name="base_link"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
-  <link name="mid_link"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
-  <link name="bare_link"/>
-  <link name="kept_link"><collision><geometry><box size="1 1 1"/></geometry></collision></link>
-  <joint name="j_mid" type="fixed"><parent link="base_link"/><child link="mid_link"/></joint>
-  <joint name="j_bare" type="fixed"><parent link="base_link"/><child link="bare_link"/></joint>
-  <joint name="j_kept" type="fixed"><parent link="base_link"/><child link="kept_link"/></joint>
-  <joint name="j_rev" type="revolute"><parent link="mid_link"/><child link="base_link"/></joint>
-  <gazebo reference="j_kept"><preserveFixedJoint>true</preserveFixedJoint>
+def _box():
+    return '<collision><geometry><box size="1 1 1"/></geometry></collision>'
+
+
+INERT = '<inertial><mass value="1"/><inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/></inertial>'
+
+# the shape of the real description: world -> massless base_footprint -> base_link (+ skid, lift mount chain, a two-deep
+# chain of fixed links, an F/T sensor joint that gazebo_tags.xacro preserves)
+CHAIN = f"""<robot name="r">
+  <link name="world"/>
+  <link name="base_footprint"/>
+  <link name="base_link">{INERT}{_box()}</link>
+  <link name="base_skid_link">{INERT}{_box()}</link>
+  <link name="lift_mount_link">{INERT}{_box()}</link>
+  <link name="lift_cover_link">{INERT}{_box()}</link>
+  <link name="arm_link">{INERT}{_box()}</link>
+  <link name="flange_link">{INERT}</link>
+  <link name="ft_sensor_link">{INERT}{_box()}</link>
+  <link name="tool_mount_link">{INERT}{_box()}</link>
+  <joint name="sim_world_joint" type="fixed"><parent link="world"/><child link="base_footprint"/></joint>
+  <joint name="base_footprint_joint" type="fixed"><parent link="base_footprint"/><child link="base_link"/></joint>
+  <joint name="base_skid_joint" type="fixed"><parent link="base_footprint"/><child link="base_skid_link"/></joint>
+  <joint name="lift_mount_joint" type="fixed"><parent link="base_link"/><child link="lift_mount_link"/></joint>
+  <joint name="lift_cover_joint" type="fixed"><parent link="lift_mount_link"/><child link="lift_cover_link"/></joint>
+  <joint name="arm_joint" type="revolute"><parent link="lift_cover_link"/><child link="arm_link"/></joint>
+  <joint name="flange_joint" type="fixed"><parent link="arm_link"/><child link="flange_link"/></joint>
+  <joint name="ft_sensor_joint" type="fixed"><parent link="flange_link"/><child link="ft_sensor_link"/></joint>
+  <joint name="tool_mount_joint" type="fixed"><parent link="ft_sensor_link"/><child link="tool_mount_link"/></joint>
+  <gazebo reference="ft_sensor_joint"><preserveFixedJoint>true</preserveFixedJoint>
+    <disableFixedJointLumping>true</disableFixedJointLumping></gazebo>
+  <gazebo reference="tool_mount_joint"><preserveFixedJoint>true</preserveFixedJoint>
     <disableFixedJointLumping>true</disableFixedJointLumping></gazebo>
 </robot>"""
 
+# what sdformat names them: children first, so a lump chain accumulates through each lump
+EXPECTED = {
+    'base_link': ('base_footprint', 'base_footprint_fixed_joint_lump__base_link_collision'),
+    'base_skid_link': ('base_footprint', 'base_footprint_fixed_joint_lump__base_skid_link_collision'),
+    'lift_mount_link': ('base_footprint', 'base_footprint_fixed_joint_lump__base_link_fixed_joint_lump__lift_mount_link_collision'),
+    'lift_cover_link': ('base_footprint', 'base_footprint_fixed_joint_lump__base_link_fixed_joint_lump__lift_mount_link_'
+                                          'fixed_joint_lump__lift_cover_link_collision'),
+    'arm_link': ('arm_link', 'arm_link_collision'),
+    'ft_sensor_link': ('ft_sensor_link', 'ft_sensor_link_collision'),
+    'tool_mount_link': ('tool_mount_link', 'tool_mount_link_collision'),
+}
 
-def test_fixed_joints_of_links_with_collisions_are_preserved_so_names_do_not_change():
-    out, _ = lc.inject_contact_sensors(LUMPED)
-    pres = [g.get('reference') for g in ET.fromstring(out).findall('gazebo')
-            if g.find('preserveFixedJoint') is not None]
-    assert sorted(pres) == ['j_kept', 'j_mid']   # not j_bare (no collision), j_rev (not fixed); j_kept is not doubled
+
+def _check_chain(urdf_text):
+    out, sensors = lc.inject_contact_sensors(urdf_text)
+    root = ET.fromstring(out)
+    assert {s['link']: (s['on'], s['collision']) for s in sensors}.keys() >= {'base_link', 'arm_link'}
+    return root, sensors
+
+
+def test_lumping_is_left_alone_and_sensors_get_the_lumped_names():
+    before = ET.fromstring(CHAIN)
+    root, sensors = _check_chain(CHAIN)
+    # no preserve/disable tag was added anywhere: the same joints carry them as before
+    tagged = lambda r: sorted(g.get('reference') for g in r.findall('gazebo') if g.find('preserveFixedJoint') is not None)  # noqa: E731
+    assert tagged(root) == tagged(before) == ['ft_sensor_joint', 'tool_mount_joint']
+    got = {s['link']: (s['on'], s['collision']) for s in sensors}
+    assert got == EXPECTED
+    # the sensor sits on the surviving link and names a collision that link has after lumping (a massless child is never
+    # preserved: base_footprint has no inertial and keeps its fixed children lumped)
+    for g in root.findall('gazebo'):
+        sens = g.find('sensor')
+        if sens is not None:
+            assert g.get('reference') in {on for on, _ in EXPECTED.values()}
+            assert sens.find('contact/collision').text in {n for _, n in EXPECTED.values()}
+
+
+def test_no_preserve_tag_is_added_on_a_joint_whose_child_has_no_inertial():
+    massless = CHAIN.replace('<link name="base_skid_link">' + INERT, '<link name="base_skid_link">')
+    root, _ = _check_chain(massless)
+    inertial = {l.get('name') for l in root.findall('link') if l.find('inertial') is not None}
+    for g in root.findall('gazebo'):
+        if g.find('preserveFixedJoint') is not None:
+            j = next(j for j in root.findall('joint') if j.get('name') == g.get('reference'))
+            assert j.find('child').get('link') in inertial
+
+
+def test_lumped_labels_name_the_link_the_collision_came_from():
+    assert lc.parse_collision('r::base_footprint::' + EXPECTED['lift_cover_link'][1], 'r') == (True, 'lift_cover_link')
+    assert lc.parse_collision('r::base_footprint::' + EXPECTED['base_link'][1], 'r') == (True, 'base_link')
+    assert lc.parse_collision('r::arm_link::arm_link_collision', 'r') == (True, 'arm_link')
+
+
+def test_real_description_sensors_resolve_to_predicted_names():
+    """The ur10e_telescopic description rendered for gazebo (CI, where xacro and the packages are installed)."""
+    xacro = pytest.importorskip('xacro')
+    ament = pytest.importorskip('ament_index_python.packages')
+    try:
+        desc = ament.get_package_share_directory('mobile_manipulator_description')
+        ament.get_package_share_directory('sim_gazebo')
+    except Exception:  # noqa: BLE001
+        pytest.skip('description / sim_gazebo not installed')
+    from sim_gazebo import profile as prof
+    profile = prof.load_profile('ur10e_telescopic')
+    urdf = xacro.process_file(os.path.join(desc, 'urdf', 'mobile_manipulator.urdf.xacro'),
+                              mappings=prof.xacro_mappings(profile, 'gazebo')).toxml()
+    out, sensors = lc.inject_contact_sensors(urdf)
+    root = ET.fromstring(out)
+    assert sensors
+    links = {l.get('name'): l for l in root.findall('link')}
+    inertial = {n for n, l in links.items() if l.find('inertial') is not None}
+    for g in root.findall('gazebo'):   # nothing new is preserved on a massless child
+        if g.find('preserveFixedJoint') is not None:
+            j = next(j for j in root.findall('joint') if j.get('name') == g.get('reference'))
+            assert j.find('child').get('link') in inertial
+    names = [s['collision'] for s in sensors]
+    assert len(names) == len(set(names))
+    for s in sensors:
+        assert s['on'] in links and (s['on'] == s['link'] or s['collision'].startswith(s['on'] + lc.LUMP))
 
 
 def test_missing_topics_and_check_line():

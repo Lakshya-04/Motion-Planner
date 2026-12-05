@@ -83,9 +83,11 @@ rest (code `sim_gazebo/link_contacts.py`, node `scripts/link_contact_log.py`, on
 Silent-zero guards:
 
 - Links joined by a fixed joint are lumped into their parent by the URDF to SDF conversion, which renames the collision
-  (`<parent>_fixed_joint_lump__<child>_collision`), so a sensor naming the plain collision would never bind. The injection
-  preserves the fixed joint of every link that has a collision (as `gazebo_tags.xacro` already does for the tool mount and
-  the F/T sensor), so the names stay `<link>_collision`.
+  (`<parent>_fixed_joint_lump__<child>_collision`, accumulating down a chain). The injection leaves the lumping as the description
+  has it (preserving the fixed joint of a massless link such as `base_footprint` breaks the spawn: sdformat drops the model) and
+  puts each sensor on the surviving link, naming the collision by that rule, computed from the URDF's fixed-joint tree
+  (`link_contacts.lumped_collision`; the joints `gazebo_tags.xacro` preserves are respected). Log lines name the link a
+  collision came from, not the lump root.
 - The node checks at startup (every 5 s, up to 12 times) which injected sensor topics are missing from `gz topic -l` (a contact
   sensor advertises its topic when created; it publishes messages only in contact, so silence alone proves nothing), and logs
   `LINK_CONTACT_CHECK injected=N live=M silent_sensors=.. robot_prefix=ok|none_seen|mismatch:..`, again at shutdown. A robot_name
@@ -99,7 +101,7 @@ Silent-zero guards:
   sets the model `self_collide`. It is off by default because it changes the physics and nobody has run the controllers with it;
   without it a Gazebo run is never `verified`. Room runs should turn it on once a sim run shows the controllers still work.
 
-Not verified in a simulator: that the preserved fixed joints keep the sensors bound (the check line shows it), that
+Not verified in a simulator: that the predicted lumped names are the ones sdformat gives for chains deeper than one fixed joint (the check line shows a miss), that
 `self_collide` leaves the controllers working, that DART reports non-adjacent robot pairs, that `gz topic -l` lists a sensor
 topic before its first message, and the cost of about 30 sensors at 100 Hz (they publish only in contact).
 
