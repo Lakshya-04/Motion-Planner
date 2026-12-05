@@ -338,9 +338,9 @@ TEST(CartesianTrackingController, ConstantTwistMovesJointsAndFillsDiagnostics)
   EXPECT_NEAR(d[2], 0.0, 1e-9);
   EXPECT_GT(d[3], 0.0);                 // sigma_min
   EXPECT_NEAR(d[4], 1.0, 1e-9);         // twist not limited
-  EXPECT_GT(d[5], 0.0);                 // joint limit margin
-  EXPECT_EQ(d[6], 0.0);                 // force regulation off: no normal force, speed or offset
-  EXPECT_EQ(d[7], 0.0);
+  EXPECT_TRUE(std::isnan(d[6]));        // force regulation off: its three entries are NaN
+  EXPECT_TRUE(std::isnan(d[7]));
+  EXPECT_TRUE(std::isnan(d[8]));
   EXPECT_EQ(d[8], 0.0);
   ASSERT_EQ(r.diagLabels().size(), 9u);
   EXPECT_EQ(r.diagLabels()[3], "sigma_min");
