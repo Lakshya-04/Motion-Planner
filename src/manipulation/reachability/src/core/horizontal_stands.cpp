@@ -38,6 +38,34 @@ Stand arrivalStand(const BaseModel & base, const Stand & from, const Eigen::Vect
 }
 }  // namespace
 
+bool StandFootprint::allows(double x, double y) const
+{
+  const Eigen::Vector2d p(x, y);
+  const double keep = radius + clearance;
+  if (keep_in.size() >= 3) {
+    bool inside = false;
+    for (size_t i = 0, n = keep_in.size(); i < n; ++i) {
+      const Eigen::Vector2d & a = keep_in[i], & b = keep_in[(i + 1) % n];
+      if ((a.y() > y) != (b.y() > y) &&
+        x < a.x() + (y - a.y()) * (b.x() - a.x()) / (b.y() - a.y()))
+      {
+        inside = !inside;
+      }
+      const Eigen::Vector2d d = b - a;
+      const double l2 = d.squaredNorm();
+      const double t = l2 < 1e-12 ? 0.0 : std::clamp((p - a).dot(d) / l2, 0.0, 1.0);
+      if ((p - (a + t * d)).norm() < keep - 1e-9) {return false;}
+    }
+    if (!inside) {return false;}
+  }
+  for (const auto & b : keep_out) {
+    const double dx = std::max({b.x_min - x, 0.0, x - b.x_max});
+    const double dy = std::max({b.y_min - y, 0.0, y - b.y_max});
+    if (std::hypot(dx, dy) < keep - 1e-9) {return false;}
+  }
+  return true;
+}
+
 std::string horizontalRequestProblem(const Map4D & map, const HorizontalStationRequest & q)
 {
   (void)map;
@@ -96,6 +124,7 @@ Station chooseHorizontalStation(const Map4D & map, const HorizontalStationReques
   for (int i = 0; i <= nx; ++i) {
     for (int j = 0; j <= ny; ++j) {
       const double x = x_lo + i * q.grid_step, y = y_lo + j * q.grid_step;
+      if (q.footprint && !q.footprint->allows(x, y)) {continue;}
       const auto plan = planLiftBands(map, q.targets_world, x, y, heights, q.arm_mount_offset_z);
       ++best.evaluated;
       if (plan.reachable_count == 0) {continue;}
