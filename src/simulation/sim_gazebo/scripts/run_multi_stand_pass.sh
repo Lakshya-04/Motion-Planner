@@ -266,6 +266,17 @@ if [ -f "$REC" ]; then
   SC=$?
   echo "score exit code $SC"
 fi
+# measured collisions (docs/collision_scorer.md): the tool's contacts only, Gazebo has no arm-link contact log; any
+# collision over MULTI_STAND_MAX_COLLISIONS (default 0) fails the pass
+CS_PY=$(ros2 pkg prefix sim_mujoco 2>/dev/null)/lib/sim_mujoco/collision_score.py
+if [ -f "$CS_PY" ]; then
+  python3 "$CS_PY" "$OUT" --max-collisions "${MULTI_STAND_MAX_COLLISIONS:-0}" --merge-verify
+  CS=$?
+  echo "collision score exit code $CS"
+  [ $CS -eq 1 ] && [ $SC -eq 0 ] && SC=1
+else
+  echo "collision score skipped: sim_mujoco is not installed (collision_score.py)"
+fi
 summary_line
 [ $RC -ne 0 ] && exit $RC
 exit $SC

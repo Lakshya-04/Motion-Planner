@@ -1035,6 +1035,8 @@ revolute joints are excluded), so such contacts exist physically but nothing rep
 obstacle). The tool on the wall is the intended contact and is not listed. On shutdown the sim logs
 `UNEXPECTED_CONTACT_SUMMARY` with steps and deepest penetration per pair (`none` if clean). Check a run with
 `grep UNEXPECTED_CONTACT <out>/sim_launch.log`. Unit-tested on two small models; not yet read from a full pass.
+The tool against a world geom is logged as `TOOL_CONTACT t=..` and `TOOL_CONTACT_SUMMARY`. `scripts/collision_score.py`
+turns these into a collision count (`docs/collision_scorer.md`).
 
 ### Scenario set (obstacles on the wall)
 
@@ -1356,6 +1358,85 @@ Limits: the cloud is the sim wall's exact point grid (no sensor noise, occlusion
 `wall_detector` finds one plane and no obstacles, so a scenario with obstacles (`two_panels`) is planned without them and the pass warns. On the
 host (python mirror of the detector, no sim) the chain on `two_panels_plain` gives 0.000 deg, 0.00 mm, edge errors 0.0 mm. The C++ node in this
 pass has not been run yet.
+
+## Enclosed room (floor, 4 walls, ceiling)
+
+Status: host pytest only (`test_room_world.py`, 12 cases, 4 of them compile the room with the `mujoco` python package into a
+test arm and ray-cast it). No MuJoCo plugin run, no full robot, no planner, no manager and no simulator was run by this change.
+
+The goal is full coverage and no collision in a closed room, so the single wall of `make_scenario_scene.py` is not enough.
+`scenario_sync.room` (docs/scenario_sync.md) describes the room once; this side builds the MuJoCo world, the spawn pose, the
+planning scene and the contact scoring from it.
+
+```bash
+# the data of a room run (files below), robot starting at x -1.0, y 0.5, yaw 0.3 rad in the room frame
+make_scenario_scene.py --room room.yaml --spawn=-1.0,0.5,0.3 [--stands stands.json] SHARE_DATA_DIR OUT_DIR room
+# the whole run (sim + planning scene + recorder + collision score)
+ROOM_SPEC=room.yaml ROOM_SPAWN=-1.0,0.5,0.3 ROOM_STANDS=stands.json ROOM_OUT=/tmp/room_pass \
+  ros2 run sim_mujoco run_room_pass.sh
+```
+
+`run_room_pass.sh` with no `ROOM_RUN_CMD` is an idle run: the robot sits at its spawn for `ROOM_IDLE_S` seconds and the contact
+log is scored. It checks that the room, the floor and the spawn pose leave the robot touching nothing, and it is the first thing
+to run (see Unverified below). The manager's multi-face pass is `ROOM_RUN_CMD`: the command is run after the sim and the
+planning scene are up, with `ROOM_DATA`, `ROOM_OUT`, `ROOM_SCENE_JSON` and `ROOM_STANDS_JSON` set; `run_multi_stand_pass.sh` is the
+template for what it starts. That command is the other branch's work (the multi-patch manager), not part of this script.
+
+| file in `OUT_DIR` | what |
+|---|---|
+| `room_scene.json` | sim scene and planner input, one entry per face, in the robot's start frame (odom) |
+| `room_walls.pcd` | every face sampled (label = face id), odom frame: the planning scene's octomap |
+| `room_scene.yaml` | the faces as `scene_model` collision boxes, odom frame |
+| `room_world.xml` | the MuJoCo `<worldbody>` fragment of the same boxes (what the sim builds from `room_scene.json`) |
+| `stands.json` | the planner's stands moved to odom (with `--stands`) |
+| `room_frame/` | what `scenario_sync.room gen` wrote, in the room frame, untouched |
+| `room_pass.json` | face names, spawn, the room -> odom transform; read by `collision_score.py` |
+
+**Frame.** The sim's odom frame is the robot's start pose, so a robot that starts at `(x, y, yaw)` in the room needs the room
+moved by the inverse. `room_world.to_spawn_frame` does it for the scene, `transform_pcd` for the cloud, `transform_stands` for the
+stands; after that the sim, the planner (plan on `room_scene.json`, not on `room_frame/`), the planning scene and the scorer share
+one frame. Stands given to the script are in the room frame (they are moved for you); stands the planner computes from
+`room_scene.json` are already in odom. The spawn must be inside the room; whether a base disc fits there is the planner's stand
+check, not tested here.
+
+**Geoms.** `wall_world.load_scene` recognises a scene with a `room` block (`room_world.room_primitives`): one static box per face,
+inner surface on the face plane, `thickness` outward, named `room_east`, `room_north`, `room_west`, `room_south`, `room_ceiling`
+(and `room_floor` with `floor: true`), friction `1 0.005 0.0001` like every contact surface, contype and conaffinity 1. A room
+without a floor face gets an implicit `room_floor` whose top is 2 mm below z = 0: the arm and the tool can hit it and be scored,
+the base and wheels standing at z = 0 do not penetrate it (a penetrating base contact would be logged as a `link_world`
+collision on every scan). The generator's visual-only checker floor is switched off for a room. With a floor face the box is exact
+(top at z = 0).
+
+**Contact scan.** The plugin's `UNEXPECTED_CONTACT` (robot link against anything but the tool's intended contact) already covered
+a link on the ceiling, floor or any wall; but it named the world side just `world`, so a link on the ceiling and the same link
+on a wall were one pair, reported once. The world side now carries the geom: `arm_forearm_link <-> world:room_ceiling`
+(`test_mujoco_sim.cpp` updated; the C++ edit was not compiled here). `TOOL_CONTACT` (the tool against a world geom) already names
+the geom. `collision_score.py` now takes the allowed target per segment:
+
+- `--room-pass room_pass.json` (found automatically in `RUN_DIR` or `RUN_DIR/data`): the tool may touch only the face the segment
+  names. A manager segment label that contains a face name as a word (`room_east_column_3_press`, `ceiling_tile_2_contact`) or
+  `patch_<id>` / `face_<id>` / `surface_<id>` with the face's id allows `^room_<face>(_\d+)?$` (a wall piece cut by an opening is
+  `room_east_1`) and nothing else. The tool on the ceiling during an east-wall segment, or on the floor, is a `tool_non_target`
+  collision. A label that names no face or two faces (ambiguous) allows any face of the room, and the existing force-outside-the-stage
+  check still applies to it.
+- `--target-rule 'LABEL_RE=TARGET_RE'` (repeatable, before the room's rules) for another label convention; `--target-regex` is the
+  fallback target (default `^wall_0`; with a room, any face).
+- A link, the lift or the base against any face is a collision whatever the segment.
+
+Without `--room-pass` and `--target-rule` nothing changes (the single `--target-regex`).
+
+### Unverified
+
+- No simulator ran. The segment label convention of the multi-face manager does not exist yet; the rules above assume the label
+  carries the face name or `patch_<id>`. Check `manager.log` of the first room run and use `--target-rule` if it does not.
+- The implicit floor was tested against a small test arm only. Whether the real robot's base or wheels touch it (a 2 mm gap) was not
+  checked: the idle run answers it (`UNEXPECTED_CONTACT ... world:room_floor` in `sim_launch.log`).
+- The stands JSON (`{"stands": [{"x", "y", "yaw", "faces"}]}`) is a format this change defines; `planRoomCoverage` has no serializer.
+- The sim's wall boxes meet at the corners without overlapping the adjacent wall's thickness (a 0.1 m notch at each vertical corner
+  outside the room); the Gazebo world has the same boxes.
+- `ROOM_RUN_CMD` is the manager pass; this script does not start the planner, reachability, stand navigator or manager.
+- Not modelled: obstacles, doors or windows in the room, the planner's stand check for the spawn, perception of the room
+  (the wall detector reads a single wall).
 
 ## Two-stand pass with the MoveIt planners, 2026-11-22
 

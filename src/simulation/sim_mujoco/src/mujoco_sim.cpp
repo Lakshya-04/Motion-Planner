@@ -525,10 +525,19 @@ Wrench MujocoSim::groundTruthWrench() const
 
 void MujocoSim::scanUnexpectedContacts(std::vector<std::string> & new_pairs)
 {
+  // the world side is named with its geom (world:room_ceiling), so a link on the ceiling and the same link on a wall are
+  // two pairs, each reported once
   auto body_name = [&](int g) {
       const int b = model_->geom_bodyid[g];
       const char * bn = mj_id2name(model_, mjOBJ_BODY, b);
-      return std::string(bn ? bn : "?");
+      std::string name(bn ? bn : "?");
+      if (b == 0) {
+        const char * gn = mj_id2name(model_, mjOBJ_GEOM, g);
+        if (gn) {
+          name += std::string(":") + gn;
+        }
+      }
+      return name;
     };
   std::set<std::string> counted;
   for (int i = 0; i < data_->ncon; ++i) {
@@ -582,6 +591,60 @@ std::string MujocoSim::unexpectedContactSummary() const
     char buf[96];
     std::snprintf(buf, sizeof buf, " [%s] steps=%ld max_depth=%.4f m; ", kv.second.kind.c_str(), kv.second.steps,
       kv.second.depth);
+    out += kv.first + buf;
+  }
+  return out;
+}
+
+void MujocoSim::scanToolContacts(std::vector<std::string> & onsets)
+{
+  ++scan_count_;
+  std::set<std::string> counted;
+  for (int i = 0; i < data_->ncon; ++i) {
+    const mjContact & c = data_->contact[i];
+    if (c.exclude != 0 || c.dist >= 0.002) {
+      continue;
+    }
+    const int b1 = model_->geom_bodyid[c.geom1];
+    const int b2 = model_->geom_bodyid[c.geom2];
+    if ((b1 == 0) == (b2 == 0)) {
+      continue;  // not robot against world
+    }
+    const int robot_body = (b1 == 0) ? b2 : b1;
+    if (!tool_body_[robot_body]) {
+      continue;
+    }
+    const int world_geom = (b1 == 0) ? c.geom1 : c.geom2;
+    const char * tn = mj_id2name(model_, mjOBJ_BODY, robot_body);
+    const char * gn = mj_id2name(model_, mjOBJ_GEOM, world_geom);
+    const std::string key = std::string(tn ? tn : "?") + " <-> " + (gn ? gn : "world_geom" + std::to_string(world_geom));
+    mjtNum local[6];
+    mj_contactForce(model_, data_, i, local);
+    auto & stat = tool_world_[key];
+    if (scan_count_ - stat.last_scan >= 50) {
+      char buf[64];
+      std::snprintf(buf, sizeof buf, " depth=%.4f force=%.1f", std::max(0.0, -static_cast<double>(c.dist)), local[0]);
+      onsets.push_back(key + buf);
+    }
+    stat.last_scan = scan_count_;
+    if (counted.insert(key).second) {
+      ++stat.steps;
+    }
+    stat.depth = std::max(stat.depth, -static_cast<double>(c.dist));
+    stat.force = std::max(stat.force, static_cast<double>(local[0]));
+  }
+}
+
+std::string MujocoSim::toolContactSummary() const
+{
+  if (tool_world_.empty()) {
+    return "none";
+  }
+  std::string out;
+  for (const auto & kv : tool_world_) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, " steps=%ld max_depth=%.4f m max_force=%.1f N; ", kv.second.steps, kv.second.depth,
+      kv.second.force);
     out += kv.first + buf;
   }
   return out;
