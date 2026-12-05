@@ -166,6 +166,34 @@ loop rate). Retreat velocities are never held back.
 Limits: one axis (the wall normal), a linear spring model, no energy tank; it bounds the force the controller is told
 to build and does not replace the tool's abort threshold or an e-stop.
 
+### Normal-force regulation on cartesian_tracking_controller (opt-in)
+
+The `arm_controller:=cartesian_tracking` path (a velocity-command controller, no admittance rule) pressed with 30 to
+121 N on contact strokes because nothing measured the force. `diff_ik_core::NormalForceRegulator` (ROS-free, `normal_force_regulator_test.cpp`)
+closes a force loop on the contact normal only; `cartesian_tracking_controller` wires it. Default off: `force.kp` and
+`force.ki` are 0, no F/T sensor is needed and nothing changes.
+
+Input conventions are JTAC's. The wrench comes from the `ft_sensor.name` semantic `ForceTorqueSensor` state interfaces, in tool
+axes with +Z into the wall, and the pressing force is `F = -force.z + force.reading_offset_n`. The wanted force is
+`force.target_n` until a `~/target_force_n` message (`std_msgs/Float64`, JTAC's topic name) arrives. If the F/T bridge already
+subtracts its `target_wrench` upstream, the reading is the excess over the target: then set `force.target_n` to 0 (or send 0)
+and let the bridge carry the target. The gate is `~/contact_phase` (`std_msgs/Bool`), which `trajectory_reference_bridge`
+publishes from the manager's `admittance.selected_axes` and forwards `target_force_n` with; `force.gate_on_phase: false`
+regulates always.
+
+Per cycle: `F_f = lowpass(F, filter_tau)`, `e = target - F_f` minus `deadband_n` (zero inside it), `v = clamp(kp e + ki integral(e),
+max_speed)`, `offset = clamp(integral(v), max_offset)`. The controller shifts the reference position by `offset` and adds `v` to the
+reference twist, both along the measured contact normal (flange pose times tool offset times `force.normal_tool_axis`), so
+the pose feedback and the feed-forward agree and the pose loop does not fight the correction. Below `contact_force_n`
+the approach is capped at `free_space_speed`. With the gate off, a missing or non-finite wrench, or a hold, the PI state is
+cleared and the offset decays at `release_speed`. Anti-windup: the integral freezes while the output or the offset is saturated.
+Diagnostics gain `normal_force`, `force_speed` and `force_offset` (NaN while not regulating).
+
+Choosing the gain: `kp` times the wall stiffness is a loop gain in 1/s and must stay well below the update rate and the
+bandwidth of the velocity loop; 1e-4 m/s/N on a 20 kN/m wall is 2 1/s. Tested: the core (clamps, deadband, gate, release,
+NaN, filter, integral action, a closed loop on a spring wall with a perfect position follower). Not tested: the controller
+wiring (compiles in CI only), any simulator run, the real velocity loop and wall stiffness, hardware.
+
 ### Force limiter on JTAC (opt-in)
 
 The controller parameter `max_integration_period_s` (default 0.015, 0 = off) caps the step that the admittance integrator and this limiter use in one cycle. The admittance rule is explicit Euler, so a cycle that overruns the 100 Hz budget would otherwise integrate with a long dt and can leave the stable range, which shows up as the "Cartesian offset diverged" reset. Joint rate limits still use the real period.

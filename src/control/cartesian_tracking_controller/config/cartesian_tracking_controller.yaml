@@ -18,5 +18,23 @@ cartesian_tracking_controller:
     max_angular_twist: 0.5
     feedback: {kp_linear: 2.0, kp_angular: 2.0, max_linear: 0.05, max_angular: 0.2}
     plane: {enabled: false, kp_distance: 2.0, kp_tilt: 2.0, max_linear: 0.02, max_angular: 0.1}
+    # Normal-force regulation: off while kp and ki are 0 (position only, as before). To turn it on set ft_sensor.name to the
+    # F/T sensor's name, kp (m/s per N) and/or ki, and publish ~/contact_phase true (the bridge does it from the manager's
+    # admittance.selected_axes) or set gate_on_phase false. Wrench in tool axes, +Z into the wall, F = -force.z.
+    ft_sensor: {name: ""}
+    force:
+      kp: 0.0                  # m/s per N; 1e-4 is a loop gain of 2 1/s on a 20 kN/m wall
+      ki: 0.0                  # m/s per N s
+      target_n: 10.0           # used until ~/target_force_n arrives
+      deadband_n: 1.0
+      max_speed: 0.01          # m/s
+      max_offset: 0.02         # m, largest shift of the reference along the normal
+      filter_tau: 0.05         # s
+      contact_force_n: 0.5     # below this the approach is capped at free_space_speed
+      free_space_speed: 0.002  # m/s
+      release_speed: 0.01      # m/s, offset decay when the gate is off
+      reading_offset_n: 0.0    # added to the pressing force, as force_limiter.reading_offset_n on JTAC
+      normal_tool_axis: [0.0, 0.0, 1.0]   # into the wall, tool axes
+      gate_on_phase: true      # act only while ~/contact_phase is true
     reference_timeout: 0.5
     diagnostics_rate: 10.0
