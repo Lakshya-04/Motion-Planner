@@ -82,6 +82,7 @@
 #include "manipulation_manager/core/stand_check.hpp"
 #include "manipulation_manager/core/column_chain.hpp"
 #include "manipulation_manager/core/contact_connector.hpp"
+#include "manipulation_manager/core/exit_contact.hpp"
 #include "manipulation_manager/core/serpentine.hpp"
 #include "manipulation_manager/core/stand_gate.hpp"
 #include "manipulation_manager/core/wall_dock_gate.hpp"
@@ -3217,8 +3218,9 @@ private:
       MotionSegmentSpec unload_seg = contact_seg;
       unload_seg.label = intent.label + "_unload";
       unload_seg.waypoint_indices = {0};
-      unload_seg.allow_target_contact = false;
       unload_seg.min_path_fraction = 0.5;
+      // the pad is still on the wall, which touches the planning scene: the move off it needs the same allowance
+      allowExitContact(unload_seg, contact_seg);
       const auto unload_pose = wall_dir.shifted(contact_waypoints.back(), -(contact_y_overshoot_ + unload_m_));
       manager_.executeMotionSegments(frame_id_, {unload_seg}, {unload_pose}, planning_group_);
     }
@@ -3295,12 +3297,16 @@ private:
     retract_seg.mode_hint = retractModeHint(serpentine_columns_);
     retract_seg.waypoint_indices = {0};
     retract_seg.min_path_fraction = 0.99;  // see dock_seg's own comment above for why
+    // The pad is pressed on the wall, which is in the planning scene: without the allowance the first waypoint of the
+    // straight move away is a collision (7 identical aborts in the Gazebo run) and every retry fails the same way.
+    allowExitContact(retract_seg, contact_seg);
     const auto retract_exec = manager_.executeMotionSegments(
       frame_id_, {retract_seg}, {retract_pose}, planning_group_);
     setAdmittanceEngaged(false);
     if (!retract_exec.success) {
       RCLCPP_WARN(this->get_logger(), "%s: retract failed", intent.label.c_str());
       retract_seg.mode_hint = retractFallbackHint();
+      clearExitContact(retract_seg);   // the free-space planner has no allowance; its retries are plain plans
       const auto retract_again = [&](int attempts) {
           for (int attempt = 0; attempt < attempts && !stop(); ++attempt) {
             if (manager_.executeMotionSegments(
