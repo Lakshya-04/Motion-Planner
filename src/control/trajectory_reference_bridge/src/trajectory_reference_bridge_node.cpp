@@ -46,7 +46,7 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
   gate_.max_goal_wall_time_factor = declare_parameter<double>("max_goal_wall_time_factor", 4.0);
   diagnostics_timeout_ = declare_parameter<double>("diagnostics_timeout", 0.5);
   // The manager sets this on its controller node (setAdmittanceEngaged) around contact strokes. There is no
-  // admittance here: the value is accepted so the call succeeds and nothing else happens.
+  // admittance here: the value is accepted so the call succeeds and is forwarded as the contact phase.
   declare_parameter<std::vector<bool>>(
     "admittance.selected_axes", std::vector<bool>{false, false, false, false, false, false});
 
@@ -88,14 +88,16 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
   diag_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
     absolute(controller, "diagnostics"), rclcpp::SystemDefaultsQoS(),
     [this](const std_msgs::msg::Float64MultiArray::SharedPtr m) {onDiagnostics(m);});
+  // The manager's contact-stroke signals, passed on to the controller's normal-force regulator: the wanted force on
+  // target_force_n and the contact phase (any axis selected by admittance.selected_axes). The controller only acts on
+  // them when its force.kp / force.ki are set; with its default (off) they change nothing.
+  force_pub_ = create_publisher<std_msgs::msg::Float64>(
+    absolute(controller, "target_force_n"), rclcpp::QoS(1).reliable().transient_local());
+  phase_pub_ = create_publisher<std_msgs::msg::Bool>(
+    absolute(controller, "contact_phase"), rclcpp::QoS(1).reliable().transient_local());
   force_sub_ = create_subscription<std_msgs::msg::Float64>(
     self + "/target_force_n", 10, [this](const std_msgs::msg::Float64::SharedPtr m) {
-      if (std::abs(m->data) > 1e-6 && !force_warned_) {
-        force_warned_ = true;
-        RCLCPP_WARN(
-          get_logger(), "target force %.2f N ignored: this path has no force regulation, contact strokes "
-          "run position only", m->data);
-      }
+      force_pub_->publish(*m);
     });
   param_cb_ = add_on_set_parameters_callback(
     [this](const std::vector<rclcpp::Parameter> & ps) {
@@ -104,9 +106,9 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
       for (const auto & p : ps) {
         if (p.get_name() == "admittance.selected_axes" && p.get_type() == rclcpp::ParameterType::PARAMETER_BOOL_ARRAY) {
           const auto v = p.as_bool_array();
-          if (std::any_of(v.begin(), v.end(), [](bool b) {return b;})) {
-            RCLCPP_WARN(get_logger(), "admittance axes requested and ignored: no force regulation in this path");
-          }
+          std_msgs::msg::Bool phase;
+          phase.data = std::any_of(v.begin(), v.end(), [](bool b) {return b;});
+          phase_pub_->publish(phase);
         }
       }
       return r;
@@ -123,7 +125,7 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(1.0 / rate)),
     [this]() {onTimer();});
   RCLCPP_INFO(
-    get_logger(), "serving %s/follow_joint_trajectory, references to %s; no force regulation in this path",
+    get_logger(), "serving %s/follow_joint_trajectory, references to %s",
     self.c_str(), absolute(controller, "reference_pose").c_str());
 }
 

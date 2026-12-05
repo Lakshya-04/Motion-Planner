@@ -18,6 +18,7 @@ add_library(${PROJECT_NAME}
   src/pose_error.cpp
   src/tool_correction.cpp
   src/cartesian_tracker.cpp
+  src/normal_force_regulator.cpp
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -62,6 +63,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(cartesian_tracker_test test/cartesian_tracker_test.cpp)
   target_link_libraries(cartesian_tracker_test ${PROJECT_NAME})
+
+  ament_add_gtest(normal_force_regulator_test test/normal_force_regulator_test.cpp)
+  target_link_libraries(normal_force_regulator_test ${PROJECT_NAME})
 
   find_package(ament_lint_auto QUIET)
   if(ament_lint_auto_FOUND)
