@@ -108,13 +108,57 @@ TEST(RoomPlan, ColumnsCarryTheirStandFaceAndWallDirection)
   EXPECT_NEAR(cols.intents[1].poses.front().y, 0.0, 1e-9);
 }
 
-TEST(RoomPlan, AWallThatIsNotVerticalIsRefused)
+namespace
+{
+// A stand that works on the ceiling (id 2): two strokes along x at y = -0.3 and 0.3, ends 1 m apart, at z = 2.665.
+J ceilingPlanJson(const std::string & kind, double nz)
 {
   auto j = roomPlanJson();
-  j["faces"][0]["normal"] = {0.0, 0.0, -1.0};
-  j["faces"][0]["kind"] = "ceiling";
-  const auto plan = parseRoomPlan(j.dump());
-  EXPECT_THROW(buildRoomColumns(plan, options()), std::runtime_error);
+  j["faces"].push_back({{"patch_id", 4}, {"name", "ceiling"}, {"kind", kind}, {"normal", {0.0, 0.0, nz}},
+      {"u_range_m", {-2.0, 2.0}}, {"v_range_m", {-1.5, 1.5}}});
+  J poses = J::array(), segs = J::array();
+  size_t i = 0;
+  for (const double y : {-0.3, 0.3}) {
+    for (const double x : {-0.5, 0.5}) {
+      poses.push_back({{"position", {{"x", x}, {"y", y}, {"z", 2.665}}}, {"orientation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}, {"w", 1.0}}}});
+    }
+    segs.push_back({{"start_index", i}, {"end_index", i + 1}});
+    i += 2;
+  }
+  j["stands"].push_back({{"id", 2}, {"x", 0.0}, {"y", 0.0}, {"yaw", 0.0}, {"corner", false},
+      {"faces", J::array({{{"patch_id", 4}, {"coverage", {{"path", {{"poses", poses}}}, {"segments", segs}}}}})}});
+  return j;
+}
+}  // namespace
+
+TEST(RoomPlan, ACeilingFaceGivesHorizontalStrokesWithTheWallDirectionUp)
+{
+  const auto plan = parseRoomPlan(ceilingPlanJson("ceiling", -1.0).dump());
+  const auto cols = buildRoomColumns(plan, options());
+  ASSERT_EQ(cols.intents.size(), 8U);   // 6 wall columns + 2 ceiling strokes
+  for (size_t c = 6; c < 8; ++c) {
+    EXPECT_EQ(cols.stand_of[c], 2U);
+    EXPECT_NEAR(cols.wall_dir[c].d[2], 1.0, 1e-12);   // toward the ceiling
+    const auto & poses = cols.intents[c].poses;
+    ASSERT_GE(poses.size(), 10U);                      // 1 m at 0.1 m steps
+    EXPECT_NEAR(poses.front().x, -0.5, 1e-9);
+    EXPECT_NEAR(poses.back().x, 0.5, 1e-9);
+    for (const auto & p : poses) {
+      EXPECT_NEAR(p.z, 2.665, 1e-12);
+      EXPECT_NEAR(p.y, poses.front().y, 1e-12);
+    }
+  }
+  EXPECT_EQ(cols.intents[6].label, "room_ceiling_s2_c0");
+  EXPECT_NEAR(cols.intents[6].poses.front().y, -0.3, 1e-12);
+  EXPECT_NEAR(cols.intents[7].poses.front().y, 0.3, 1e-12);
+  // the wall columns before it are unchanged
+  EXPECT_NEAR(cols.wall_dir[0].d[0], 1.0, 1e-12);
+}
+
+TEST(RoomPlan, AFloorOrATiltedFaceIsRefused)
+{
+  EXPECT_THROW(buildRoomColumns(parseRoomPlan(ceilingPlanJson("floor", 1.0).dump()), options()), std::runtime_error);
+  EXPECT_THROW(buildRoomColumns(parseRoomPlan(ceilingPlanJson("wall", -0.5).dump()), options()), std::runtime_error);
 }
 
 TEST(RoomPlan, StandPlaceholdersAreReplacedAndOtherTextIsKept)

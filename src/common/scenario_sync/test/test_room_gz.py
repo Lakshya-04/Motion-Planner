@@ -118,3 +118,19 @@ def test_cli_stand_scenes_and_bad_arguments(tmp_path, capsys):
     assert room_gz.main(['stand-scenes', str(tmp_path / 'out'), str(pp), '--step', '0.1']) == 0
     assert os.path.exists(tmp_path / 'out' / 'scene_stand_0.pcd')
     assert room_gz.main(['stand-scenes', str(tmp_path / 'out'), str(tmp_path / 'missing.json')]) == 2
+
+
+def test_ceiling_patch_of_a_ceiling_stand_is_at_the_tcp_plane_above_the_slab():
+    s = room.RoomSpec()
+    pad = 0.065
+    plan = plan_for(s, pad, [{'id': 3, 'faces': [(4, -0.5, 0.5, -0.4, 0.4)]}])
+    pts = room_gz.stand_cloud(s, plan['stands'][0], plan['faces'], pad=pad, step=0.05, ceiling=True)
+    c = pts[pts[:, 3] == 4]
+    on = c[np.isclose(c[:, 2], 2.6 + pad)]       # behind the slab's face, as the walls' patches are
+    off = c[np.isclose(c[:, 2], 2.6 - 0.03)]
+    assert len(on) + len(off) == len(c) and len(on) > 0 and len(off) > len(on)
+    assert on[:, 0].min() >= -0.55 - 1e-6 and on[:, 0].max() <= 0.55 + 1e-6
+    assert on[:, 1].min() >= -0.45 - 1e-6 and on[:, 1].max() <= 0.45 + 1e-6
+    # the walls of that stand have no patch: all in front of their faces
+    e = pts[pts[:, 3] == 0]
+    assert np.allclose(e[:, 0], 2.0 - 0.03)

@@ -2,9 +2,10 @@
 // room_plan_io.hpp). ROS-free; the Gazebo and MuJoCo room passes call it before the manager starts.
 //   room_plan_tool --scene room_scene.json --out room_plan.json [--include-ceiling]
 //       [--z-band LO HI] [--start X Y] [--arm-reach 1.3] [--lift-min 0] [--lift-max 1.5] [--mount-z 1.17]
-//       [--footprint 0.35] [--clearance 0.10] [--stand-distance D] [--no-corners]
-//       [--swath 0.14] [--overlap 15] [--tool-yaw -90] [--resolution 0.02] [--pad 0.065]
+//       [--footprint 0.35] [--clearance 0.10] [--stand-distance D] [--no-corners] [--ceiling-gap 0.5]
+//       [--swath 0.14] [--overlap 15] [--tool-yaw -90] [--resolution 0.01] [--pad 0.065]
 // Exit code 0 = every face planned, 1 = plan written but not complete (the accounts say which face), 2 = bad input.
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -72,10 +73,25 @@ int main(int argc, char ** argv)
     o.reach.lift_min_m = get("--lift-min", 0.0);
     o.reach.lift_max_m = get("--lift-max", 1.5);
     o.reach.arm_mount_offset_z = get("--mount-z", 1.17);
+    o.reach.lift_max_m = get("--lift-max", 1.5);
+    // With a ceiling in the plan the shoulder must stay `--ceiling-gap` m below the ceiling plane (the arm folded up
+    // above it needs room): the lift stroke is cut so that shoulder height = lift + mount-z stays under it. Applies to
+    // every face (one reach model for the room), so the walls' highest strokes are planned with the cut lift too.
+    if (ceiling) {
+      for (const auto & p : scene.patches) {
+        if (p.kind == SurfaceKind::kCeiling) {
+          const double cap = p.origin.z() - get("--ceiling-gap", 0.5) - o.reach.arm_mount_offset_z;
+          o.reach.lift_max_m = std::min(o.reach.lift_max_m, cap);
+        }
+      }
+      if (o.reach.lift_max_m < o.reach.lift_min_m) {
+        throw std::runtime_error("the ceiling gap leaves no lift travel");
+      }
+    }
     o.reach.footprint_radius_m = get("--footprint", 0.35);
     // the plan's planes lie `pad` behind the physical faces, so the base keeps that much more to them
     o.reach.wall_clearance_m = get("--clearance", 0.10) + meta.pad_depth_m;
-    o.coverage.resolution = get("--resolution", 0.02);
+    o.coverage.resolution = get("--resolution", 0.01);
     o.stand_distance_m = get("--stand-distance", -1.0);
     o.use_corner_stands = corners;
     if (num.count("--start")) {
