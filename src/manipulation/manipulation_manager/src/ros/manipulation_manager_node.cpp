@@ -1848,17 +1848,14 @@ private:
   /// The arm to its travel pose (a free-space move), so the base can drive without the tool near the wall.
   bool stowArm()
   {
-    if (stowAttempts()) {
-      return true;
-    }
-    if (stop()) {
-      return false;
-    }
     // A serpentine stand ends with the tool backed off at the top of the wall, where the planning model has the arm
-    // touching the lift (the start state is refused). Come back down the standoff plane in one straight move, to
-    // the height a column starts from in the bottom-up order, and stow from there.
+    // touching the lift: the start state is refused, and every stow attempt from there fails the same way (6 of 6 in
+    // the MuJoCo run, in 50 to 70 ms each). Come down the standoff plane in one straight move first, to the height a
+    // column starts from in the bottom-up order, and stow from there. If the lowering does not apply or fails, the
+    // stow is tried from where the arm is, as before.
     const auto lowering = decideStowLower(
       serpentine_columns_, chain_valid_, chain_last_standoff_, coverage_z_min_);
+    bool stow_tried = false;
     if (lowering.lower) {
       MotionSegmentSpec down;
       down.label = "stow_lower";
@@ -1868,10 +1865,20 @@ private:
       down.target_eef_speed = coverage_eef_speed_;
       if (manager_.executeMotionSegments(frame_id_, {down}, {lowering.target}, planning_group_).success) {
         chain_valid_ = false;
+        stow_tried = true;
         if (stowAttempts()) {
           return true;
         }
       }
+    }
+    if (stop()) {
+      return false;
+    }
+    if (!stow_tried && stowAttempts()) {
+      return true;
+    }
+    if (stop()) {
+      return false;
     }
     if (recoverArm("stow") && stowAttempts()) {
       return true;
@@ -3294,8 +3301,8 @@ private:
     if (!retract_exec.success) {
       RCLCPP_WARN(this->get_logger(), "%s: retract failed", intent.label.c_str());
       retract_seg.mode_hint = retractFallbackHint();
-      const auto retract_again = [&]() {
-          for (int attempt = 0; attempt < dock_attempts_ && !stop(); ++attempt) {
+      const auto retract_again = [&](int attempts) {
+          for (int attempt = 0; attempt < attempts && !stop(); ++attempt) {
             if (manager_.executeMotionSegments(
                 frame_id_, {retract_seg}, {retract_pose}, planning_group_).success)
             {
@@ -3309,10 +3316,10 @@ private:
       bool freed = serpentine_columns_ && !stop() && manager_.executeMotionSegments(
         frame_id_, {retract_seg}, {retract_pose}, planning_group_).success;
       if (!freed && !stop() && recoverArm("retract")) {
-        freed = retract_again();
+        freed = retract_again(sameStartRetryAttempts(dock_attempts_));
       }
       if (!freed && !stop() && canRecoverWithoutWall()) {
-        freed = withWallCleared("retract", retract_again);
+        freed = withWallCleared("retract", [&]() {return retract_again(dock_attempts_);});
       }
       if (freed) {
         arm_stuck_ = false;   // not a new good state: the pose after a retract can sit just inside a self-collision
