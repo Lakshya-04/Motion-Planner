@@ -35,6 +35,8 @@
 #                                  sim launch and starts trajectory_reference_bridge and points the manager's controller_name at it (MULTI_STAND_FOLLOW_ACTION overrides the action name); no force regulation; opt-in, not run in a simulator
 #   MULTI_STAND_LAUNCH_ARGS        more arguments of the sim launch; MULTI_STAND_OUT the output directory (default /tmp/multi_stand_pass)
 #   MULTI_STAND_SCORE_ARGS         extra score_run arguments
+#   MULTI_STAND_MAX_COLLISIONS     collisions allowed by collision_score.py before the pass fails (default 0)
+#   MULTI_STAND_TARGET_REGEX       surface the tool may touch in a stage whose label names no room face (default ^wall_0)
 #   MULTI_STAND_DOCK_SEED='[...]'  seed of the dock IK (manager `dock_seed_joint_state`, lift first); the default is a UR10e-on-lift configuration
 #   MULTI_STAND_DOCK_IK_SEEDED=true  seed the dock IK with MULTI_STAND_DOCK_SEED (manager `dock_ik_seeded`, default false here)
 #   MULTI_STAND_SETTLE_TIMEOUT=90  wait_arm_settled.py timeout in s at every stand arrival; MULTI_STAND_TCP_SETTLE=4.0 the manager's
