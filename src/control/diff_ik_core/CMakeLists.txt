@@ -64,6 +64,8 @@ if(BUILD_TESTING)
   ament_add_gtest(cartesian_tracker_test test/cartesian_tracker_test.cpp)
   target_link_libraries(cartesian_tracker_test ${PROJECT_NAME})
 
+  ament_add_gtest(posture_test test/posture_test.cpp)
+  target_link_libraries(posture_test ${PROJECT_NAME})
   ament_add_gtest(normal_force_regulator_test test/normal_force_regulator_test.cpp)
   target_link_libraries(normal_force_regulator_test ${PROJECT_NAME})
 

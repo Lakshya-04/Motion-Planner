@@ -21,10 +21,10 @@ const char * const kRefNames[13] = {
   "twist.linear.x", "twist.linear.y", "twist.linear.z",
   "twist.angular.x", "twist.angular.y", "twist.angular.z"};
 
-constexpr size_t kDiagSize = 9;
+constexpr size_t kDiagSize = 10;   // data[9] (posture_error) is NaN without a fresh posture target
 const char * const kDiagLabels[kDiagSize] = {
   "status", "position_error", "orientation_error", "sigma_min", "twist_scale",
-  "joint_limit_margin", "normal_force", "force_speed", "force_offset"};
+  "joint_limit_margin", "normal_force", "force_speed", "force_offset", "posture_error"};
 
 template<typename T>
 void declareIfMissing(rclcpp_lifecycle::LifecycleNode & node, const std::string & name, const T & v)
@@ -117,6 +117,9 @@ controller_interface::CallbackReturn CartesianTrackingController::on_init()
     declareIfMissing(n, "position_margin", 0.0);
     declareIfMissing(n, "reference_timeout", 0.5);
     declareIfMissing(n, "diagnostics_rate", 10.0);
+    declareIfMissing(n, "posture.gain", 0.5);
+    declareIfMissing(n, "posture.max_speed", 0.1);
+    declareIfMissing(n, "posture.timeout", 0.5);
   } catch (const std::exception & e) {
     RCLCPP_FATAL(get_node()->get_logger(), "on_init: %s", e.what());
     return controller_interface::CallbackReturn::ERROR;
@@ -250,6 +253,15 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
     tp.max_linear_twist = node.get_parameter("max_linear_twist").as_double();
     tp.max_angular_twist = node.get_parameter("max_angular_twist").as_double();
     tp.dt = 1.0 / static_cast<double>(get_update_rate());
+    tp.posture.gain = node.get_parameter("posture.gain").as_double();
+    tp.posture.max_speed = node.get_parameter("posture.max_speed").as_double();
+    posture_timeout_ = node.get_parameter("posture.timeout").as_double();
+    if (!std::isfinite(tp.posture.gain) || tp.posture.gain < 0.0 || !std::isfinite(tp.posture.max_speed) ||
+      tp.posture.max_speed < 0.0 || !std::isfinite(posture_timeout_))
+    {
+      return fail("posture.gain, posture.max_speed must be finite and >= 0, posture.timeout finite");
+    }
+    posture_enabled_ = tp.posture.gain > 0.0 && tp.posture.max_speed > 0.0;
 
     diff_ik_core::NormalForceParams fp;
     fp.kp = node.get_parameter("force.kp").as_double();
@@ -324,6 +336,7 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
   twist_in_.writeFromNonRT(Input<6>{});
   plane_in_.writeFromNonRT(Input<7>{});
   tool_in_.writeFromNonRT(Input<6>{});
+  posture_in_.writeFromNonRT(Input<diff_ik_core::kMaxJoints>{});
   target_force_in_.writeFromNonRT(Input<1>{});
   phase_in_.writeFromNonRT(Input<1>{});
 
@@ -375,6 +388,34 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
       }
       in.seq = ++tool_seq_;
       tool_in_.writeFromNonRT(in);
+    });
+
+  // Joint positions by name, so a bridge with another joint order cannot send a target to the wrong joints; a message
+  // that lacks one of this controller's joints (or has a bad value) is ignored with one warning.
+  posture_sub_ = node.create_subscription<sensor_msgs::msg::JointState>(
+    "~/posture_reference", rclcpp::SystemDefaultsQoS(),
+    [this](const sensor_msgs::msg::JointState::SharedPtr m) {
+      Input<diff_ik_core::kMaxJoints> in;
+      bool ok = m->position.size() >= m->name.size();
+      for (size_t j = 0; ok && j < n_; ++j) {
+        const auto it = std::find(m->name.begin(), m->name.end(), joints_[j]);
+        const size_t k = static_cast<size_t>(it - m->name.begin());
+        ok = it != m->name.end() && std::isfinite(m->position[k]);
+        if (ok) {
+          in.v[j] = m->position[k];
+        }
+      }
+      if (!ok) {
+        if (!posture_warned_) {
+          posture_warned_ = true;
+          RCLCPP_WARN(
+            get_node()->get_logger(),
+            "posture_reference must name every controller joint with a finite position; ignored");
+        }
+        return;
+      }
+      in.seq = ++posture_seq_;
+      posture_in_.writeFromNonRT(in);
     });
 
   // Same topic name as JTAC's, so the manager's target_force_n reaches this controller too. Reliable and
@@ -450,6 +491,9 @@ controller_interface::CallbackReturn CartesianTrackingController::on_activate(
   seen_twist_ = twist_in_.readFromNonRT()->seq;
   seen_plane_ = plane_in_.readFromNonRT()->seq;
   seen_tool_ = tool_in_.readFromNonRT()->seq;
+  seen_posture_ = posture_in_.readFromNonRT()->seq;
+  have_posture_ = false;
+  tracker_->clearPostureTarget();
   have_pose_ = have_twist_ = have_plane_ = false;
   std::fill(std::begin(force_diag_), std::end(force_diag_), kNaN);
   if (force_reg_) {
@@ -536,6 +580,25 @@ void CartesianTrackingController::applyToolOffset(const rclcpp::Time &)
   tracker_->setToolOffset(off);
 }
 
+void CartesianTrackingController::applyPosture(const rclcpp::Time & time)
+{
+  if (!posture_enabled_) {
+    return;
+  }
+  const auto * p = posture_in_.readFromRT();
+  if (p->seq != seen_posture_) {
+    seen_posture_ = p->seq;
+    posture_rx_ = time;
+    have_posture_ = true;
+  }
+  // no fresh target: no posture term (the task alone, as without this feature)
+  if (have_posture_ && (posture_timeout_ <= 0.0 || (time - posture_rx_).seconds() <= posture_timeout_)) {
+    tracker_->setPostureTarget(Eigen::Map<const Eigen::VectorXd>(p->v.data(), static_cast<Eigen::Index>(n_)));
+  } else {
+    tracker_->clearPostureTarget();
+  }
+}
+
 void CartesianTrackingController::releaseForce()
 {
   if (force_reg_) {
@@ -619,6 +682,7 @@ void CartesianTrackingController::publishDiagnostics(
   d[6] = out ? force_diag_[0] : kNaN;
   d[7] = out ? force_diag_[1] : kNaN;
   d[8] = out ? force_diag_[2] : kNaN;
+  d[9] = out ? out->posture_error : kNaN;
   rt_diag_->unlockAndPublish();
 }
 
@@ -695,6 +759,7 @@ controller_interface::return_type CartesianTrackingController::update_and_write_
     }
   }
 
+  applyPosture(time);
   applyForce(time, flange, ref);
 
   const auto out = tracker_->step(q_, jac_, flange, ref, plane);

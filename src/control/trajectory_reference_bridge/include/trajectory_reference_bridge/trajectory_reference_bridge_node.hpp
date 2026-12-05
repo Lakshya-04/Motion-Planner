@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -46,6 +47,7 @@ private:
   const TrackingError * trackingError(double now);
   const Eigen::VectorXd * measured(double now) const;
   void publishReference(const Reference & ref);
+  void publishPosture(const Eigen::VectorXd & q_planned);
   Tolerances tolerancesOf(const FollowJointTrajectory::Goal & goal) const;
   void finishGoal(const Step & step);
 
@@ -66,6 +68,8 @@ private:
   double tracking_stamp_ = -1.0;
   bool tracking_valid_ = false;
   bool diag_warned_ = false;
+  bool publish_posture_ = true;
+  std::atomic<bool> contact_phase_{false};   // set from the parameter callback, read by the timer
 
   Eigen::VectorXd q_meas_;
   double q_stamp_ = -1.0;
@@ -76,6 +80,7 @@ private:
   rclcpp_action::Server<FollowJointTrajectory>::SharedPtr server_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr twist_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr posture_pub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr diag_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr force_sub_;
