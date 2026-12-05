@@ -5,7 +5,9 @@
 
 Reads RUN_DIR/manager.log, sim_launch.log, run.csv (or run.csv.contacts.csv from the Gazebo recorder) when present.
 --merge-verify adds `collisions` to RUN_DIR/verify_result.json (every existing field stays; `passed_overall` is added).
-Exit code 0 when the count is within --max-collisions (default 0), 1 when it is not, 2 on no input at all.
+Exit code 0 when the count is within --max-collisions (default 0) and the score is verified, 1 over the limit, 3 within
+the limit but not verified (no stage windows, unknown target, clock only fitted and ambiguous; see
+`unverified_reasons`), 2 on no input at all.
 See docs/collision_scorer.md.
 """
 import argparse
@@ -23,7 +25,10 @@ def main(argv=None):
     ap.add_argument('--max-collisions', type=int, default=0)
     ap.add_argument('--merge-verify', action='store_true', help='write collisions into RUN_DIR/verify_result.json')
     ap.add_argument('--out', help='write the collisions JSON here (default RUN_DIR/collisions.json)')
-    ap.add_argument('--target-regex', default=r'^wall_0', help='name of the surface the tool may touch')
+    ap.add_argument('--target-regex', help='surface the tool may touch in a stage whose label names no room face '
+                    '(room_east, room_north, room_west, room_south, room_ceiling); e.g. ^wall_0 for the single wall')
+    ap.add_argument('--wall-start', type=float, help='wall clock of the run.csv t = 0 (default: RUN_DIR/run.csv.start.json)')
+    ap.add_argument('--allow-unverified', action='store_true', help='exit 0 when within the limit even if not verified')
     ap.add_argument('--stages', default=','.join(cs.DEFAULT_STAGES), help='segment stages where tool-on-target is allowed')
     ap.add_argument('--stage-margin-s', type=float, default=1.0)
     ap.add_argument('--bridge-gap-s', type=float, default=5.0, help='stage windows closer than this are one window')
@@ -44,10 +49,15 @@ def main(argv=None):
     if not (mlog or slog or csv_path or contacts):
         print(f'collision_score: no manager.log, sim_launch.log or run.csv in {d}', file=sys.stderr)
         return 2
+    wall_start = a.wall_start
+    sidecar = os.path.join(d, 'run.csv.start.json')
+    if wall_start is None and os.path.isfile(sidecar):
+        with open(sidecar) as f:
+            wall_start = float(json.load(f)['wall_start'])
     res = cs.score(cs.load_lines(mlog) if mlog else None, cs.load_lines(slog) if slog else None, csv_path, contacts,
                    target_regex=a.target_regex, allowed_stages=tuple(a.stages.split(',')),
                    stage_margin_s=a.stage_margin_s, min_force_n=a.min_force_n, step_s=a.step_s,
-                   max_collisions=a.max_collisions, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s)
+                   max_collisions=a.max_collisions, wall_start=wall_start, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s)
     with open(a.out or os.path.join(d, 'collisions.json'), 'w') as f:
         f.write(cs.dumps(res) + '\n')
     if a.merge_verify:
@@ -63,7 +73,7 @@ def main(argv=None):
         print(cs.dumps(res))
     else:
         print('collisions: %d (limit %d) -> %s; %.2f s, max penetration %.4f m, max force %.1f N, planner truncation '
-              'warnings %d' % (res['count'], a.max_collisions, 'PASS' if res['passed'] else 'FAIL',
+              'warnings %d' % (res['count'], a.max_collisions, ('PASS' if res['passed'] else 'FAIL') + (', verified' if res['verified'] else ', NOT VERIFIED'),
                                res['total_duration_s'], res['max_penetration_m'], res['max_force_n'],
                                res['planner_truncation_warnings']))
         for k, v in sorted(res['by_link_pair'].items()):
@@ -74,9 +84,15 @@ def main(argv=None):
         al = res['alignment']
         print('  clock fit: %s offset %s inside %s of %d force samples' % (al['method'], al['offset_s'],
                                                                          al['inside_fraction'], al['force_samples']))
+        for n in res['unverified_reasons']:
+            print('  unverified:', n)
+        if res['unmeasured']:
+            print('  unmeasured:', ', '.join(res['unmeasured']))
         for n in res['notes']:
             print('  note:', n)
-    return 0 if res['passed'] else 1
+    if not res['passed']:
+        return 1
+    return 0 if (res['verified'] or a.allow_unverified) else 3
 
 
 if __name__ == '__main__':

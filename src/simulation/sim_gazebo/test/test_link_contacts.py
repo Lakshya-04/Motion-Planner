@@ -112,7 +112,10 @@ def test_lines_round_trip_through_the_scorer():
         lines += log.feed(msg(contact('r::tool_tip_link::c', 'wall_0::l::c', 0.001, (0, 0, 9))), t, t)
     lines += log.summary_lines()
     raw = ['[1700000000.5] [x] ' + ln for ln in lines]
-    res = cs.score(None, raw)
+    mgr = ['[mm] [INFO] [1700000020.000000000] [manipulation_manager]: segment_exec id=0 label=wall_column_4_contact '
+           'outcome=completed mode=cartesian planner=ompl wp=[0,0] attempted=1 completed=1 ratio=1 reason=none stage=none '
+           'planning_ms=1 execution_ms=30000 fallback=false']
+    res = cs.score(mgr, raw, target_regex='^wall_0')
     by = {e['pair']: e for e in res['events']}
     assert set(by) == {'arm_link <-> lift_link', 'obstacle_0 <-> tool_tip_link'}   # the target wall_0 is allowed
     assert by['arm_link <-> lift_link']['type'] == 'self' and by['arm_link <-> lift_link']['depth_m'] == pytest.approx(0.003)

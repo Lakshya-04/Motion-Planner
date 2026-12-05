@@ -12,6 +12,11 @@ SCRIPT = pathlib.Path(__file__).parent.parent / 'scripts' / 'collision_score.py'
 W0 = 1.7e9
 
 
+def S(*a, **k):
+    k.setdefault('target_regex', '^wall_0')
+    return cs.score(*a, **k)
+
+
 def seg(label, end, ms):
     return (f'[mm] [INFO] [{W0 + end:.9f}] [manipulation_manager]: segment_exec id=0 label={label} outcome=completed '
             f'mode=cartesian planner=ompl wp=[0,0] attempted=1 completed=1 ratio=1 reason=none stage=none '
@@ -49,7 +54,7 @@ def test_stage_windows_bridge_and_trail():
 
 def test_clean_run_passes_and_clock_fit_recovers_the_offset(tmp_path):
     rows = [(t / 10, 10.0 if 36 <= t / 10 + 0 <= 72 else 0.0) for t in range(0, 900)]
-    res = cs.score(MANAGER, None, _write(tmp_path, rows))
+    res = S(MANAGER, None, _write(tmp_path, rows))
     assert res['count'] == 0 and res['passed']
     assert res['alignment']['offset_s'] == pytest.approx(W0, abs=0.3)
     assert res['alignment']['inside_fraction'] == pytest.approx(1.0)
@@ -64,7 +69,7 @@ def _write(tmp_path, rows):
 
 def test_force_outside_a_contact_stage_is_a_collision(tmp_path):
     rows = [(t / 10, 10.0 if (36 <= t / 10 <= 72 or 15 <= t / 10 <= 17) else 0.0) for t in range(0, 900)]
-    res = cs.score(MANAGER, None, _write(tmp_path, rows))
+    res = S(MANAGER, None, _write(tmp_path, rows))
     assert res['count'] == 1 and not res['passed']
     e = res['events'][0]
     assert e['type'] == 'tool_target_outside_stage' and e['segment'] == 'wall_column_4_approach'
@@ -73,7 +78,7 @@ def test_force_outside_a_contact_stage_is_a_collision(tmp_path):
 
 def test_max_collisions_allows_some(tmp_path):
     rows = [(t / 10, 10.0 if (36 <= t / 10 <= 72 or 15 <= t / 10 <= 17) else 0.0) for t in range(0, 900)]
-    assert cs.score(MANAGER, None, _write(tmp_path, rows), max_collisions=1)['passed']
+    assert S(MANAGER, None, _write(tmp_path, rows), max_collisions=1)['passed']
 
 
 SIM = [
@@ -91,7 +96,7 @@ SIM = [
 
 
 def test_sim_log_link_pairs_tool_non_target_and_attribution():
-    res = cs.score(MANAGER, SIM)
+    res = S(MANAGER, SIM)
     assert res['count'] == 2
     by = {e['pair']: e for e in res['events']}
     self_ev = by['arm_forearm_link <-> lift_stage_2_link']
@@ -104,7 +109,7 @@ def test_sim_log_link_pairs_tool_non_target_and_attribution():
 
 
 def test_summary_without_onset_line_still_counts():
-    res = cs.score(None, [SIM[3]])
+    res = S(None, [SIM[3]])
     assert res['count'] == 1 and res['events'][0]['source'] == 'sim_log_summary'
 
 
@@ -120,30 +125,119 @@ def test_gazebo_contacts_csv_other_entity_and_target_outside_stage(tmp_path):
             ents, f = 'wall_1::link::collision', 3.0
         lines.append(f'{sec:.4f},{f},1,1,0,0,0,{ents}')
     p.write_text('\n'.join(lines) + '\n')
-    res = cs.score(MANAGER, None, None, str(p))
+    res = S(MANAGER, None, None, str(p))
     assert res['count'] == 1 and res['events'][0]['pair'] == 'tool <-> wall_1::link::collision'
     assert res['sources'] == ['contacts_csv']
 
 
 def test_merge_into_verify_keeps_fields():
     v = dict(passed=True, coverage_percent=97.0, stands=[1])
-    out = cs.merge_into_verify(v, cs.score(MANAGER, SIM))
+    out = cs.merge_into_verify(v, S(MANAGER, SIM))
     assert out['coverage_percent'] == 97.0 and out['stands'] == [1] and out['passed'] is True
     assert out['collisions']['count'] == 2 and out['passed_overall'] is False
-    assert cs.merge_into_verify(v, cs.score(MANAGER, None))['passed_overall'] is True
+    assert cs.merge_into_verify(v, dict(S(MANAGER, None), verified=True))['passed_overall'] is True
+    assert cs.merge_into_verify(v, S(MANAGER, None))['passed_overall'] is False  # not verified
 
 
 def test_cli_exit_codes_and_merge(tmp_path):
     (tmp_path / 'manager.log').write_text('\n'.join(MANAGER) + '\n')
     (tmp_path / 'sim_launch.log').write_text('\n'.join(SIM) + '\n')
     (tmp_path / 'verify_result.json').write_text(json.dumps(dict(passed=True, coverage_percent=100.0)))
-    run = [sys.executable, str(SCRIPT), str(tmp_path)]
+    run = [sys.executable, str(SCRIPT), str(tmp_path), '--target-regex', '^wall_0']
     assert subprocess.run(run + ['--merge-verify'], capture_output=True).returncode == 1
     v = json.loads((tmp_path / 'verify_result.json').read_text())
     assert v['coverage_percent'] == 100.0 and v['collisions']['count'] == 2 and not v['collisions']['passed']
     assert (tmp_path / 'collisions.json').is_file()
-    assert subprocess.run(run + ['--max-collisions', '2'], capture_output=True).returncode == 0
+    assert subprocess.run(run + ['--max-collisions', '2', '--allow-unverified'], capture_output=True).returncode == 0
     assert subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / 'nothing')], capture_output=True).returncode == 2
+
+
+# ---- review fixes: a score that cannot be checked is not a clean score ----
+
+def burst(t0, t1, f=10.0, n=900):
+    return [(t / 10, f if t0 <= t / 10 <= t1 else 0.0) for t in range(n)]
+
+
+def test_no_stage_windows_judges_unaligned_and_is_unverified(tmp_path):
+    csvp = _write(tmp_path, burst(20, 25))
+    for mgr in (None, ['unrelated line'], [seg('wall_column_4_approach', 30, 20000)]):
+        res = S(mgr, None, csvp)
+        assert res['count'] == 1 and not res['passed'] and not res['verified']
+        assert res['unverified_reasons']
+    quiet = S(None, None, _write(tmp_path, burst(-1, -1)))
+    assert quiet['count'] == 0 and quiet['verified'] is False
+
+
+def test_no_stage_windows_contacts_csv_is_consistent(tmp_path):
+    p = tmp_path / 'c.csv'
+    p.write_text('t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others\n'
+                 + ''.join(f'{t / 10:.1f},10,1,1,0,0,0,wall_0::link::collision\n' for t in range(100, 130)))
+    res = S(None, None, None, str(p))
+    assert res['count'] == 0 or not res['verified']
+    assert not res['verified']
+
+
+def test_cli_exits_3_when_unverified(tmp_path):
+    (tmp_path / 'run.csv').write_text(csv_text(burst(-1, -1)))
+    (tmp_path / 'sim_launch.log').write_text('\n'.join(SIM[:0]) + 'x\n')
+    r = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path)], capture_output=True)
+    assert r.returncode == 3
+    r = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path), '--allow-unverified'], capture_output=True)
+    assert r.returncode == 0
+
+
+def test_lone_burst_cannot_hide_in_a_window_by_fitting(tmp_path):
+    # a 5 s 10 N burst; the only allowed window is an approach-free 'press' that the burst does not belong to
+    mgr = [seg('wall_column_4_approach', 30, 20000), seg('wall_column_4_press', 400, 4000)]
+    res = S(mgr, None, _write(tmp_path, burst(20, 25)))
+    assert not res['verified']
+    assert any('ambiguous' in r or 'weak' in r for r in res['unverified_reasons'])
+
+
+def test_wall_start_sidecar_is_not_fitted(tmp_path):
+    # burst at recording t 20..25 = wall W0+20..25, inside 'approach' (10..30), no contact stage there
+    res = S(MANAGER, None, _write(tmp_path, burst(20, 25) ), wall_start=W0)
+    assert res['alignment']['method'] == 'wall_start' and res['count'] == 1
+    assert res['events'][0]['segment'] == 'wall_column_4_approach'
+    assert res['verified'] is True
+    ok = S(MANAGER, None, _write(tmp_path, burst(40, 60)), wall_start=W0)
+    assert ok['count'] == 0 and ok['verified']
+
+
+def test_tool_contact_on_target_outside_stage_from_onset_line():
+    line = ('[x] [INFO] [%.9f] [MujocoSystemInterface]: TOOL_CONTACT t=1.000 tool_mount_link <-> wall_0 depth=0.0001 '
+            'force=0.4' % (W0 + 15))
+    res = S(MANAGER, [line])
+    assert res['count'] == 1 and res['events'][0]['type'] == 'tool_target_outside_stage'
+    inside = line.replace('%.9f' % (W0 + 15), '%.9f' % (W0 + 50))
+    assert S(MANAGER, [inside])['count'] == 0
+
+
+def test_room_face_is_the_target_per_stage():
+    mgr = [seg('room_east_press', 40, 4000), seg('room_east_contact', 70, 28000)]
+    on_east = ('[x] [INFO] [%.9f] [m]: TOOL_CONTACT t=1.0 tool_mount_link <-> room_east_0 depth=0.001 force=9.0')
+    on_north = on_east.replace('room_east_0', 'room_north_0')
+    assert cs.score(mgr, [on_east % (W0 + 50)])['count'] == 0
+    res = cs.score(mgr, [on_north % (W0 + 50)])
+    assert res['count'] == 1 and res['events'][0]['type'] == 'tool_non_target'
+    assert res['verified'] is not None and res['allowed']['targets'] == ['^room_east(?![A-Za-z0-9])']
+
+
+def test_stage_without_face_needs_a_target_regex():
+    res = cs.score(MANAGER, None)
+    assert not res['verified'] and any('target' in r for r in res['unverified_reasons'])
+
+
+def test_nan_force_line_is_kept():
+    line = ('[x] [INFO] [%.9f] [m]: TOOL_CONTACT t=1.0 tool_mount_link <-> obstacle_0 depth=0.001 force=nan' % (W0 + 50))
+    res = S(MANAGER, [line])
+    assert res['count'] == 1 and res['events'][0]['force_n'] is None
+
+
+def test_verified_field_in_clean_run(tmp_path):
+    res = S(MANAGER, SIM[:0] + ['x'], _write(tmp_path, burst(36, 72)), wall_start=W0)
+    assert res['count'] == 0 and res['verified'] is True
+    assert 'arm_links' in res['unmeasured']
 
 
 def _gz_link_log(self_collide):
@@ -155,22 +249,22 @@ def _gz_link_log(self_collide):
 
 
 def test_gazebo_link_log_onsets_are_events_and_duration_is_not_doubled():
-    res = cs.score(MANAGER, _gz_link_log('true'))
+    res = S(MANAGER, _gz_link_log('true'))
     assert res['count'] == 2 and 'gazebo_link_contacts' in res['sources']
     assert sorted(e['duration_s'] or 0 for e in res['events']) == [0, 1.0]
     assert res['total_duration_s'] == pytest.approx(1.0)
-    assert not res['notes']
+    assert not any('self_collide' in n for n in res['notes'])
 
 
 def test_gazebo_link_log_without_self_collide_says_robot_robot_is_not_measured():
-    notes = cs.score(MANAGER, _gz_link_log('false'))['notes']
-    assert len(notes) == 1 and 'self_collide' in notes[0]
+    r = S(MANAGER, _gz_link_log('false'))
+    assert 'arm_links' in r['unmeasured'] and any('self-contact' in x for x in r['unverified_reasons'])
 
 
 def test_gazebo_link_log_with_no_contacts_is_a_measured_zero():
-    ln = '[x] [INFO] [%.9f] [link_contact_log]: LINK_CONTACT_LOG sensors=30 self_collide=true' % (W0 + 50)
-    res = cs.score(MANAGER, [ln])
+    res = S(MANAGER, _gz_check())
     assert res['count'] == 0 and res['passed'] and not any('no arm-link' in n for n in res['notes'])
+    assert 'arm_links' not in res['unmeasured']
 
 
 def test_gazebo_tool_lines_replace_the_csv_others_column(tmp_path):
@@ -184,9 +278,10 @@ def test_gazebo_tool_lines_replace_the_csv_others_column(tmp_path):
             ents, f = 'obstacle_0::link::collision', 3.0
         lines.append(f'{sec:.4f},{f},1,1,0,0,0,{ents}')
     p.write_text('\n'.join(lines) + '\n')
-    sim = ['[x] [INFO] [%.9f] [link_contact_log]: TOOL_CONTACT t=2.000 tool_tip_link <-> obstacle_0 depth=0.0010 '
+    sim = ['[x] [INFO] [%.9f] [link_contact_log]: LINK_CONTACT_LOG sensors=3 self_collide=true' % (W0 + 1),
+           '[x] [INFO] [%.9f] [link_contact_log]: TOOL_CONTACT t=2.000 tool_tip_link <-> obstacle_0 depth=0.0010 '
            'force=3.00' % (W0 + 20)]
-    res = cs.score(MANAGER, sim, None, str(p))
+    res = S(MANAGER, sim, None, str(p))
     assert res['count'] == 1 and res['events'][0]['source'] == 'sim_log'
 
 
@@ -196,15 +291,26 @@ def _gz_check(self_collide='true', check='injected=30 live=30 silent_sensors=non
     return out + ([ln + 'LINK_CONTACT_CHECK ' + check] if check else [])
 
 
-def test_verified_needs_a_live_log_with_self_contact_on():
-    assert cs.score(MANAGER, _gz_check())['verified'] is True
-    r = cs.score(MANAGER, _gz_check(check=None))
-    assert r['verified'] is False and 'liveness' in r['unverified_reasons'][0]
-    r = cs.score(MANAGER, _gz_check(check='injected=30 live=28 silent_sensors=/a,/b robot_prefix=ok'))
-    assert not r['verified'] and '/a,/b' in r['unverified_reasons'][0]
-    r = cs.score(MANAGER, _gz_check(check='injected=30 live=30 silent_sensors=none robot_prefix=mismatch:x'))
-    assert not r['verified'] and 'robot_name' in r['unverified_reasons'][0]
-    r = cs.score(MANAGER, _gz_check(self_collide='false'))
+def _clean(tmp_path, sim):
+    return S(MANAGER, sim, _write(tmp_path, burst(36, 72)), wall_start=W0)
+
+
+def test_verified_needs_a_live_log_with_self_contact_on(tmp_path):
+    r = _clean(tmp_path, _gz_check())
+    assert r['verified'] is True and r['unverified_reasons'] == [] and 'arm_links' not in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(check=None))
+    assert r['verified'] is False and 'liveness' in r['unverified_reasons'][0] and 'arm_links' in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(check='injected=30 live=28 silent_sensors=/a,/b robot_prefix=ok'))
+    assert not r['verified'] and '/a,/b' in r['unverified_reasons'][0] and 'arm_links' in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(check='injected=30 live=30 silent_sensors=none robot_prefix=mismatch:x'))
+    assert not r['verified'] and 'robot_name' in r['unverified_reasons'][0] and 'arm_links' in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(self_collide='false'))
     assert not r['verified'] and r['unverified_reasons'] == ['robot self-contact not measured (link_contacts_self_collide is off)']
-    assert not cs.score(MANAGER, None)['verified']      # no link log at all
-    assert cs.score(MANAGER, SIM)['verified'] is True   # MuJoCo link scan
+    assert 'arm_links' in r['unmeasured']
+
+
+def test_no_link_log_at_all_lists_arm_links(tmp_path):
+    r = _clean(tmp_path, ['[x] [INFO] [%.9f] [other]: nothing' % W0])
+    assert 'arm_links' in r['unmeasured']
+    assert 'arm_links' in S(MANAGER, None)['unmeasured']
+    assert _clean(tmp_path, SIM)['verified'] is True   # MuJoCo link scan: no Gazebo reasons

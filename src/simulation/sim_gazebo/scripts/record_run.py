@@ -64,6 +64,8 @@ class Recorder(Node):
         f = m.wrench.force
         i = self.info
         with self.lock:
+            if not self.rows:
+                self.wall_start = time.time()  # wall clock of t = 0 in the recording (collision_score.py)
             self.rows.append((stamp, t.x, t.y, t.z, abs(f.z), self.valve))
             self.detail.append((stamp, (f.x * f.x + f.y * f.y + f.z * f.z) ** 0.5, i[0], i[1], i[3], i[4], i[5], self.others))
 
@@ -72,6 +74,9 @@ class Recorder(Node):
             rows = list(self.rows)
             detail = list(self.detail)
         t0 = rows[0][0] if rows else 0.0
+        if rows and getattr(self, 'wall_start', None):
+            with open(path + '.start.json', 'w') as f:
+                json.dump({'wall_start': self.wall_start}, f)
         with open(path, 'w') as f:
             f.write('t,x,y,z,force,active\n')
             for t, x, y, z, fz, valve in rows:
