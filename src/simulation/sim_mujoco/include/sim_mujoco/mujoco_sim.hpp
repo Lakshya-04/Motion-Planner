@@ -101,6 +101,14 @@ public:
   /// "none" or one line per pair: steps seen and deepest penetration.
   std::string unexpectedContactSummary() const;
 
+  /// The tool bodies against world geoms (wall, other walls, ceiling, obstacles), which scanUnexpectedContacts() leaves
+  /// out. Any touching contact counts (dist < 0.002 m). Call once per step; `onsets` gets "tool <-> geom depth=.. force=.."
+  /// each time a pair starts touching again after at least 50 scans apart, so a collision scorer can place it in time
+  /// and tell the target wall in a contact stage from anything else. Summary: "none" or per pair steps, deepest
+  /// penetration and the peak normal force.
+  void scanToolContacts(std::vector<std::string> & onsets);
+  std::string toolContactSummary() const;
+
   /// Planar base (present when the MJCF has base_x_joint, base_y_joint, base_yaw_joint).
   bool hasBase() const {return base_.present;}
   /// Body-frame velocity command (vx, vy, wz), limited to the MJCF's velocity limits; vy is
@@ -198,6 +206,9 @@ private:
   std::vector<char> tool_body_;
   struct PairStat {long steps{0}; double depth{0.0}; std::string kind;};
   std::map<std::string, PairStat> unexpected_;
+  struct ToolStat {long steps{0}; long last_scan{-1000}; double depth{0.0}; double force{0.0};};
+  std::map<std::string, ToolStat> tool_world_;
+  long scan_count_{0};
   int force_adr_{-1};
   int torque_adr_{-1};
   Wrench tare_{};
