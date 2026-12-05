@@ -5,9 +5,9 @@
 
 Reads RUN_DIR/verify_result.json and prints `PASS` (exit 0) only when ALL hold, else `FAIL: <reasons>` (exit 1; exit 2 when the
 file is missing or not JSON):
-  - the verify result passed (`passed_overall`, which is passed and collisions verified; when absent `passed`; a missing flag fails),
+  - the verify result passed (`passed` and `passed_overall` (= passed and collisions verified) must each be true when present; neither present fails),
   - `coverage_percent` (0..100) >= --min-coverage (default 80),
-  - the `collisions` block (collision scorer, docs/collision_scorer.md) is present with `count` == 0 and `verified` true. A missing
+  - the `collisions` block (collision scorer) is present with `count` == 0 and `verified` true. A missing
     block means the run was never collision-scored, so it is NOT proven collision-free and fails,
   - `collisions.unmeasured` (contact classes the scorer cannot see, e.g. arm_links) is empty, except for entries named with
     --allow-unmeasured NAME (repeatable; default none). A missing `unmeasured` key counts as empty only if `verified` is true.
@@ -21,9 +21,12 @@ import sys
 def check(verify, min_coverage=80.0, allow_unmeasured=()):
     """-> list of reasons the run fails the gate (empty = PASS)."""
     why = []
-    flag = verify.get('passed_overall', verify.get('passed'))
-    if flag is not True:
-        why.append('verify did not pass (%s=%r)' % ('passed_overall' if 'passed_overall' in verify else 'passed', flag))
+    flags = {k: verify[k] for k in ('passed', 'passed_overall') if k in verify}
+    if not flags:
+        why.append('verify has neither passed nor passed_overall')
+    for k, v in flags.items():
+        if v is not True:
+            why.append('verify did not pass (%s=%r)' % (k, v))
     cov = verify.get('coverage_percent')
     if isinstance(cov, bool) or not isinstance(cov, (int, float)):
         why.append('coverage_percent missing')

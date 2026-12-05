@@ -51,10 +51,10 @@ def test_coverage_threshold(tmp_path, capsys):
 
 def test_verify_not_passed_fails(tmp_path):
     assert run(tmp_path, dict(GOOD, passed=False)) == 1
-    assert run(tmp_path, {k: v for k, v in GOOD.items() if k != 'passed'}) == 1
-    # passed_overall wins over passed
+    assert run(tmp_path, {k: v for k, v in GOOD.items() if k != "passed"}) == 0
     assert run(tmp_path, dict(GOOD, passed_overall=False)) == 1
-    assert run(tmp_path, dict(GOOD, passed=False, passed_overall=True)) == 0
+    assert run(tmp_path, dict(GOOD, passed=False, passed_overall=True)) == 1
+    assert run(tmp_path, {k: v for k, v in GOOD.items() if k not in ('passed', 'passed_overall')}) == 1
     assert run(tmp_path, {k: v for k, v in GOOD.items() if k != 'passed_overall'}) == 0
 
 
