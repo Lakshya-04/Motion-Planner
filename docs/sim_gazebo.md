@@ -771,6 +771,58 @@ Same-session runs of `run_multi_stand_pass.sh` (two stands, ten columns, no cuRo
 - **Same network, two containers.** Mismatched `ROS_DOMAIN_ID`, RMW or SHM settings show up as `service is not available`.
 - Not verified: everything above was read from source; nothing was built or run.
 
+## Room pass (`scripts/run_room_pass.sh`, stage 1: the four walls)
+
+Status: written, NOT run in a simulator (the ROS nodes were not even compiled on the host); the ROS-free parts are host tested. The
+project goal is full coverage and no collisions in an enclosed room, first in Gazebo. Stage 1 is the four walls; the ceiling is
+stage 2 (tool pointing up, horizontal-plane stands, arm reach to a 2.6 m ceiling with the lift).
+
+```bash
+ROOM_PASS_REPO=$PWD ROOM_PASS_OUT=/tmp/room_pass GZ_POSITION_GAIN=2.0 \
+  ROS_DOMAIN_ID=191 \
+  src/simulation/sim_gazebo/scripts/run_room_pass.sh        # or ros2 run sim_gazebo run_room_pass.sh
+```
+
+`ROOM_PASS_REPO` is the source checkout (the room generators read `sim_gazebo/wall_world.py` from it). The default height band is 0.3 m to
+(room height - 0.3 m): with the default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift) `room_plan_tool` finds no stand for the full
+0 to 2.6 m wall (checked offline: every wall reported not planned), so a full-height request stops the pass; `ROOM_PASS_Z_BAND` changes the band, and the
+coverage figures are relative to it. The header of the script lists every knob; the arm, dock and speed knobs are those of `run_multi_stand_pass.sh`
+(`MULTI_STAND_*`). The flow:
+
+1. `scenario_sync.room_gz gen` writes the room (default 4 x 3 x 2.6 m, centred on the origin: `docs/scenario_sync.md`): `room_walls.sdf`
+   (closed, door-free, no ceiling slab; the arm and the lift may pass the ceiling plane, the manager does not know about it yet), the
+   planner's scene with every plane `pad` = 6.5 cm behind the physical face (the same offset as the single wall: face x 0.915, plane x 0.98),
+   and checks that the spawn (world origin) is 0.6 m inside.
+2. `room_plan_tool` (`docs/coverage_planner.md`, "Room plan file") plans the four walls from the origin: 8 stands on the default room, corner
+   stands serve two walls. A plan that does not cover every face stops the pass (`ROOM_PASS_ALLOW_PARTIAL=1` runs it anyway).
+3. `room_gz stand-scenes` writes one MoveIt scene cloud per stand (the whole room 3 cm in front of every face, the stand's own contact patches at
+   the tcp plane).
+4. `sim.launch.py world:=room_walls.sdf` spawns the robot at the origin (odom = world); `stand_navigator`; no reachability node or map (the
+   stands come from the plan, `base_check` is off).
+5. The manager runs in room mode (`room_plan_path`, `docs/manager_parameters.md`): per stand stow, `navigate_to_stand`, load that stand's scene
+   (`stand_arrival_command` with `{stand_id}`), run the columns of its face(s) with each column's own wall direction, a retry pass if enabled.
+6. `record_run.py --frame odom` records the tool point; `room_verify.py` scores coverage per face from it (tool within `ROOM_PASS_BAND` = 2 cm
+   of the face plane with at least 1 N, footprint half a swath) and merges `room_measured` and `room_coverage_passed` into
+   `verify_result.json`, next to the manager's own `room` block (derived from column outcomes). `collision_score.py` (when
+   installed) adds the `collisions` block; segment labels `room_<face>_s<stand>_c<k>` name the target face. The pass fails when any face is below
+   `ROOM_PASS_MIN_COVERAGE` (0.95) or there is a collision over `ROOM_PASS_MAX_COLLISIONS` (0). The single-wall `score_run` is not run (it scores one plane).
+
+Unverified, in the order the first run will probably show them:
+
+- The stand poses are arm-base poses from a parametric reach model (a sphere around the shoulder, the lift moving it), never checked against the
+  RM4D map or MoveIt IK; the lowest and highest strokes (near the floor, near the top of a 2.6 m wall) and the corner stands (the base at 45 degrees
+  to both walls, `yaw` 0.79 and the like) are the likely failures.
+- `wall_dir_` is switched per column; code paths not touched (the wall dock standoff, the approach pose, the retract, `plan_stands` in a re-stand
+  retry) were read, not run, with a wall that is not at +x. The tool frame yaw (-90 degrees) was chosen for the +x wall of the single-wall pass and is
+  used for all four walls; whether the UR10e ready posture suits the other three is not known (`--tool-yaw` / `MULTI_STAND_TOOL_YAW`).
+- Scene: 366 000 points per stand at 1 cm into a 1 cm octomap on every arrival; the load time and MoveIt's memory use are not measured. A tool inside
+  the stand's patch box at the tcp plane is the old single-wall situation; at a corner the patches of two walls meet and the cloud of one face
+  covers the other's edge.
+- Stand navigation: the base drives between stands inside a room 4 x 3 m with only the stand_navigator's own obstacle handling; there is no costmap of
+  the walls and no check of the base path (the planner checks stand positions only).
+- The recorded run uses the ground-truth wrench along the tool: a stroke where the tool is lifted counts no coverage; a corner column pressed with
+  the tool partly on the other wall counts on the plane within 2 cm only.
+
 ## Contact-force discrepancy (Gazebo 1240 to 1820 N scored, 40 to 70 N feedback, MuJoCo 22 N): hypotheses, not a diagnosis
 
 Found by reading the code and config only. Nothing was built or run for this section (no colcon, no Docker, no Gazebo): the cause is **not found**;

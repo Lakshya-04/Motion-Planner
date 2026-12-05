@@ -11,7 +11,9 @@
 // A patch wider than one stand's reach is covered greedily, like planStands: the station reaching
 // the most remaining targets each round, ties to the stand nearest the base (with a base model and a
 // start) or to the middle of the remaining targets. Base footprint and obstacles are not checked: a
-// stand is any arm base position the map says reaches. The base yaw is free: without a base model
+// stand is any arm base position the map says reaches, unless the request carries a `footprint`: then
+// a station is only a candidate where the base disc fits (inside the keep-in polygon, clear of the
+// keep-out boxes by radius + clearance). The base yaw is free: without a base model
 // and start it is reported as 0; with them each stand takes the heading the base arrives with (a
 // strafing base keeps its yaw, one that cannot strafe drives there forward or reversing), so
 // travel times contain no turn the base would not make.
@@ -21,10 +23,33 @@
 #include <string>
 #include <vector>
 
+#include <Eigen/Dense>
+
 #include "reachability/core/stands.hpp"
 
 namespace reachability
 {
+
+/// Where the base may stand: a disc of `radius` plus `clearance` kept inside `keep_in` (a closed
+/// polygon in plan, any winding; empty = no outline) and out of every box in `keep_out`. Boundary
+/// distances are in the same frame as the targets.
+struct StandFootprint
+{
+  struct Box
+  {
+    double x_min{0.0};
+    double x_max{0.0};
+    double y_min{0.0};
+    double y_max{0.0};
+  };
+  double radius{0.0};
+  double clearance{0.0};
+  std::vector<Eigen::Vector2d> keep_in;
+  std::vector<Box> keep_out;
+
+  /// True when a base centred at (x, y) fits.
+  bool allows(double x, double y) const;
+};
 
 struct HorizontalStationRequest
 {
@@ -40,6 +65,8 @@ struct HorizontalStationRequest
   /// With a base model and `from`, ties go to the stand the base reaches soonest (travelTime).
   std::optional<BaseModel> base;
   std::optional<Stand> from;
+  /// When set, stations where the base does not fit are skipped (see StandFootprint).
+  std::optional<StandFootprint> footprint;
 };
 
 enum class HorizontalStandCode

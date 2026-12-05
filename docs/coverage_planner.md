@@ -45,6 +45,33 @@ Findings: the planner's column order (adjacent columns, alternating direction) h
 stands); the stand order of `reachability` is already a nearest-next plus 2-opt tour, so no change was needed in the
 planner. A shuffled order shows the excess in the tests, so a regression would be caught.
 
+## Room coverage (walls and ceiling as one job)
+
+`planRoomCoverage` (`coverage_planner/core/room_coverage.hpp`, ROS-free) takes the patches of an enclosed room, one `SurfacePatch` per face (for a rectangular room `makeFacetedWall` on a closed outline for the walls plus `makeCeilingPatch`), the tool profile, and the robot's reach and footprint (`RoomReach`). It returns the stands in visiting order, the columns each stand covers, the per-column plan from `planPatchCoverage`, and a coverage account per patch.
+
+- **Room volume.** The bottom edges of the vertical patches form the outline in plan. A stand is allowed where a disc of footprint radius plus wall clearance is inside the outline and clear of every wall segment and every `RoomObstacle2D` box. `standAllowedInRoom` exposes the test; `checkRoomPlan` re-checks a finished plan (stands allowed, stands apart, every column corner within arm reach).
+- **Reach model.** The tool point reaches a sphere of `arm_reach_m` around the shoulder; the lift moves the shoulder between `lift_min + arm_mount_offset_z` and `lift_max + arm_mount_offset_z`. A wall stand at distance `s` reaches columns within `sqrt(R^2 - (s - standoff)^2 - dz^2)` of its own position, with `dz` the worst height of the wall outside the shoulder range; a ceiling or floor stand reaches a disc of `sqrt(R^2 - dz^2)` at the tool height. A face the arm cannot reach is reported (`planned == false`, with a message) and never silently dropped.
+- **Walls and corners.** Each wall is cut into disjoint column intervals, edges snapped to the raster resolution so a column belongs to exactly one stand. At a corner one stand placed at the same distance from both walls takes the end columns of both; the rest of each wall is cut between the corner intervals. The account counts cells in no column (gaps) and cells in the columns of more than one stand (double coverage); both are 0 by construction and tested.
+- **Ceiling and floor.** The patch is tiled so each tile fits in the horizontal reach, each tile gets the allowed stand nearest its centre that reaches all four corners (a tile with none is split, then reported). A tile whose stand falls within `min_stand_separation_m` of a stand that also reaches it joins that stand instead of getting a second base pose.
+- **Order.** Wall stands first (nearest neighbour from the start, then 2-opt), then the floor, then the ceiling stands.
+- **Accounting.** The strokes (the cartesian segments) of every column are replayed on the full patch raster with `CoverageVerifier`; `covered_percent` is per patch, plus `min_covered_percent` for the room.
+
+Tested on a 4 x 3 m room with a 2.6 m ceiling and a 1.1 m arm on a 0 to 1.5 m lift (`room_coverage_test`): all five faces planned, every patch at least 99.9 percent covered by the planned strokes, every stand at least 0.45 m inside the walls, ceiling tiles within the stated reach, corner stands save wall stands, a pillar obstacle is avoided, an arm too short for the ceiling is reported. `planHorizontalStands` in the reachability core takes the same footprint check (`StandFootprint`) for a caller that uses the RM4D map instead of the parametric reach.
+
+Not covered: obstacles on a patch (a window, a door), the base path and base collisions between stands, an arm base offset from the base centre, non-box obstacles, and any simulator or hardware run. The manager reads the result in room mode (see below, `docs/manager_parameters.md`).
+
+### Room plan file (`room_plan_tool`)
+
+`room_plan_tool` (`src/core/room_plan_main.cpp`, ROS-free, installed as `lib/coverage_planner/room_plan_tool`) reads a `room_scene.json` (`scenario_sync.room`, one wall entry per face with its `kind`), plans every face with `planRoomCoverage` and writes `room_plan.json`:
+
+    room_plan_tool --scene room_scene.json --out room_plan.json [--include-ceiling] [--z-band LO HI] [--start X Y]
+        [--arm-reach 1.3] [--lift-min 0] [--lift-max 1.5] [--mount-z 1.17] [--footprint 0.35] [--clearance 0.10]
+        [--stand-distance D] [--no-corners] [--swath 0.14] [--overlap 15] [--tool-yaw -90] [--resolution 0.02] [--pad 0.065]
+
+Exit 0 when every face is planned and `checkRoomPlan` has nothing to report, 1 when the plan was written but is not complete (the accounts say which face), 2 for bad input. The ceiling and floor entries are dropped unless `--include-ceiling`. `--z-band` cuts the walls to a height band (the accounts are then relative to that band, and the file records it as `z_band_m`). `--pad` is how far the scene's planes lie behind the physical faces (the tool tip ends short of the tcp): the base keeps `pad` more distance from every wall. The tool is a contact tool with the stated swath and overlap, vertical strokes and `--tool-yaw` as the tool frame yaw; no profile file is read.
+
+File format `room_plan/1`: `frame_id`, `success`, `message`, `pad_depth_m`, `z_band_m`, `min_covered_percent`, `faces[]` (`patch_id`, `name`, `kind`, `normal` into the room, `origin`, `u`, `v`, `u_range_m`, `v_range_m`), `stands[]` in visiting order (`id`, `x`, `y`, `yaw`, `corner`, and `faces[]` with the `patch_id`, the `columns[]` extents and `coverage.path.poses` / `coverage.segments`, the layout of `final_lifted_and_expanded` in `coverage_output.json`, all columns of that face at that stand concatenated), `accounts[]` (per face `covered_percent`, `unowned_cells`, `multiply_owned_cells`, `stands`, `planned`, `message`), `check[]` (problems `checkRoomPlan` found), `reach`. Tests: `room_plan_io_test` (a 4 x 3 x 2.6 m room: faces load, the band clip, every wall at least 99.9 percent, poses on the face planes inside the band, every wall worked from some stand). On the default room with the stated arm (1.3 m reach, lift 0 to 1.5 m, shoulder 1.17 m above the lift zero, 0.35 m footprint, 0.1 m clearance, 6.5 cm pad) the four walls take 8 stands, 4 of them corner stands, every wall 100 percent of its raster; whether the real arm reaches what the parametric model says is not checked.
+
 ## Coverage feed over ROS
 
 The manager can take its plan from the coverage planner over ROS instead of reading `coverage_output.json`. The default is unchanged: `coverage_source: json` reads the file named by `coverage_json_path` (or the goal's `coverage_json_path`).
