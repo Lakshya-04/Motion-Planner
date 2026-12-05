@@ -39,6 +39,7 @@ PACKAGES = {
     "wall_detector": "src/perception/wall_detector",
     "safety_monitor": "src/control/safety_monitor",
     "cartesian_tracking_controller": "src/control/cartesian_tracking_controller",
+    "joint_impedance_controller": "src/control/joint_impedance_controller",
 }
 CODE_DIRS = ("src", "include", "apps")
 CODE_EXT = (".cpp", ".hpp", ".h", ".cc")

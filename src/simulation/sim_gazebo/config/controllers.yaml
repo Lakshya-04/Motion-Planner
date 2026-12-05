@@ -22,3 +22,7 @@ controller_manager:
     # opt-in (arm_controller:=cartesian_tracking in sim.launch.py): velocity commands from a reference pose
     cartesian_tracking_controller:
       type: cartesian_tracking_controller/CartesianTrackingController
+
+    # opt-in (arm_controller:=joint_impedance in sim.launch.py): effort commands on the arm joints
+    joint_impedance_controller:
+      type: joint_impedance_controller/JointImpedanceController

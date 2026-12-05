@@ -9,6 +9,8 @@
 
 #include "controller_interface/controller_interface.hpp"
 #include "joint_impedance_core/joint_impedance.hpp"
+#include "kinematics_interface/kinematics_interface.hpp"
+#include "pluginlib/class_loader.hpp"
 #include "realtime_tools/realtime_buffer.hpp"
 #include "realtime_tools/realtime_publisher.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
@@ -23,6 +25,7 @@ enum class Status : int
   Saturated = 1,      ///< at least one joint torque hit its limit
   BadJointState = 2,  ///< non-finite position or velocity: torque 0 this cycle
   BiasMissing = 3,    ///< no bias received yet: PD-only for this cycle
+  KinematicsFailed = 4,  ///< posture enabled and the Jacobian failed: torque 0 this cycle
 };
 
 // Joint impedance law (joint_impedance_core) as a ros2_control controller writing joint efforts.
@@ -59,6 +62,15 @@ private:
   double target_duration_ = 2.0;
   double diagnostics_period_ = 0.1;
   size_t n_ = 0;
+
+  // Null-space posture term (posture.enabled, default off): the Jacobian of the chain base -> tip comes from a
+  // kinematics_interface plugin, the same way cartesian_tracking_controller gets it.
+  bool posture_enabled_ = false;
+  std::string tip_;
+  std::unique_ptr<pluginlib::ClassLoader<kinematics_interface::KinematicsInterface>> ik_loader_;
+  std::unique_ptr<kinematics_interface::KinematicsInterface> ik_;
+  Eigen::Matrix<double, 6, Eigen::Dynamic> jac_;
+  Eigen::MatrixXd jacobian_dyn_;
 
   std::unique_ptr<joint_impedance_core::JointImpedance> law_;
   Eigen::VectorXd q_, qd_, bias_, tau_;
