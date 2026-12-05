@@ -268,7 +268,7 @@ if [ -f "$REC" ]; then
   SC=$?
   echo "score exit code $SC"
 fi
-# measured collisions (docs/collision_scorer.md): the tool's contacts only, Gazebo has no arm-link contact log; any
+# measured collisions (docs/collision_scorer.md): the tool's contacts and the link contact log (sim_launch.log); any
 # collision over MULTI_STAND_MAX_COLLISIONS (default 0) fails the pass
 CS_PY=$(ros2 pkg prefix sim_mujoco 2>/dev/null)/lib/sim_mujoco/collision_score.py
 if [ -f "$CS_PY" ]; then

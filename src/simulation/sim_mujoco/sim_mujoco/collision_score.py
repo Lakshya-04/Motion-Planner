@@ -19,8 +19,9 @@ Time base. The manager and sim logs are wall clock; the CSVs are seconds from th
 shift that puts most of the CSV's force samples inside the stage windows and reports the fraction it got.
 
 Limits (they are in the output `notes`): the MuJoCo link scan logs only penetrating pairs and one onset per pair for
-the whole run, so a repeat of a pair is in its duration, not a new event; Gazebo has no arm-link contact log, only the
-tool's.
+the whole run, so a repeat of a pair is in its duration, not a new event. Gazebo: the link contact log
+(sim_gazebo scripts/link_contact_log.py) writes the same UNEXPECTED_CONTACT / TOOL_CONTACT lines into sim_launch.log, one
+per onset, and a LINK_CONTACT_LOG header that says whether self contact was enabled.
 """
 import csv
 import json
@@ -34,6 +35,8 @@ _STAGE = re.compile(r'^(?:wall_column_\d+_)?(.+?)$')
 _UNEXP = re.compile(r'UNEXPECTED_CONTACT t=' + _NUM + r' (\S+) <-> (\S+) \[(\w+)\] depth=' + _NUM)
 _TOOL = re.compile(r'TOOL_CONTACT t=' + _NUM + r' (\S+) <-> (\S+) depth=' + _NUM + ' force=' + _NUM)
 _SUMMARY_ITEM = re.compile(r'(\S+) <-> (\S+) (?:\[(\w+)\] )?steps=(\d+) max_depth=' + _NUM + r' m(?: max_force=' + _NUM + r' N)?;')
+_LINK_LOG = re.compile(r'LINK_CONTACT_LOG sensors=(\d+) self_collide=(true|false)')
+_LINK_CHECK = re.compile(r'LINK_CONTACT_CHECK injected=(\d+) live=(\d+|unknown) silent_sensors=(\S+) robot_prefix=(\S+)')
 _TRUNC = re.compile(r"collision truncation at link pair '([^']*)' <-> '([^']*)'")
 
 
@@ -253,6 +256,12 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
     `unmeasured` lists contact classes the inputs cannot see (it does not affect `verified`)."""
     segs, trunc = parse_manager_log(manager_lines) if manager_lines is not None else ([], [])
     sim = parse_sim_log(sim_lines) if sim_lines is not None else None
+    link_log = None   # the Gazebo link contact log's header (sim_gazebo link_contact_log)
+    for ln in sim_lines or ():
+        m = _LINK_LOG.search(ln)
+        if m:
+            link_log = dict(sensors=int(m.group(1)), self_collide=m.group(2) == 'true')
+            break
     stage_win = stage_windows(segs, allowed_stages, bridge_gap_s, exit_trail_s, target_regex)
     events, notes, sources, reasons, unmeasured = [], [], [], [], []
     if manager_lines is None:
@@ -279,9 +288,11 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         for e in sim['unexpected']:
             key = pair_key(e['a'], e['b'])
             st = summ.get(key, {})
-            seen.add(key)
+            # the summary covers the whole run: its duration goes on the pair's first event (a Gazebo pair can have several)
             add(type=e['kind'], pair=key, t=e['t'], sim_t=e['sim_t'], depth_m=st.get('max_depth_m', e['depth_m']),
-                force_n=None, duration_s=round(st['steps'] * step_s, 3) if st else None, source='sim_log')
+                force_n=None, duration_s=round(st['steps'] * step_s, 3) if st and key not in seen else None,
+                source='sim_log')
+            seen.add(key)
         for key, st in summ.items():  # a summary without its onset line (log truncated)
             if key not in seen:
                 add(type=st['kind'], pair=key, depth_m=st['max_depth_m'], force_n=None,
@@ -306,6 +317,15 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
             unmeasured.append('arm_links')
     else:
         unmeasured.append('arm_links')
+    gz_gaps = gazebo_link_log_gaps(link_log, sim_lines)
+    if link_log is not None:
+        sources.append('gazebo_link_contacts')
+        reasons.extend(gz_gaps)
+        if not gz_gaps:   # every sensor bound, self contact on: the link log measures the arm, lift and base
+            unmeasured = [u for u in unmeasured if u not in ('arm_links', 'tool_vs_world_from_sim_log')]
+        elif 'arm_links' not in unmeasured:
+            unmeasured.append('arm_links')
+    tool_from_sim = link_log is not None and sim is not None and bool(sim['tool'] or sim['tool_summary'])
     if sim is None or 'arm_links' in unmeasured:
         notes.append('no arm-link contact record (Gazebo has none; MuJoCo writes its summary on shutdown): arm, lift '
                      'and base against the scene are not measured')
@@ -336,7 +356,7 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                     if is_target(ent):
                         if f > min_force_n:
                             outside.setdefault(ent, []).append((w, f))
-                    else:
+                    elif not tool_from_sim:   # the link log's TOOL_CONTACT lines name them; the CSV would count them twice
                         others.setdefault(ent, []).append((w, f))
             for typ, grp in (('tool_target_outside_stage', outside), ('tool_non_target', others)):
                 for ent, smp in grp.items():
@@ -429,6 +449,32 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                      min_force_n=min_force_n, bridge_gap_s=bridge_gap_s, exit_trail_s=exit_trail_s,
                      targets=sorted(known_targets)),
         alignment=align, sources=sources, notes=[n for n in notes if n])
+
+
+def gazebo_link_log_gaps(link_log, sim_lines):
+    """Gazebo-specific reasons a zero is not proof (empty: the link log measures the arm, lift and base). link_log is the
+    parsed LINK_CONTACT_LOG header, None without one."""
+    if link_log is None:
+        return []
+    out = []
+    if not link_log['self_collide']:
+        out.append('robot self-contact not measured (link_contacts_self_collide is off)')
+    check = None
+    for ln in sim_lines or ():
+        m = _LINK_CHECK.search(ln)
+        if m:
+            check = m.groups()   # the last one: it is repeated at shutdown
+    if check is None:
+        out.append('sensor liveness unknown (no LINK_CONTACT_CHECK line)')
+    else:
+        inj, live, silent, prefix = check
+        if live == 'unknown':
+            out.append('sensor liveness unknown (gz topic list not available)')
+        elif silent != 'none' or int(live) < int(inj):
+            out.append(f'silent sensors, {int(inj) - int(live)} of {inj} never bound: {silent}')
+        if prefix.startswith('mismatch'):
+            out.append(f'robot_name mismatch ({prefix}): contacts are being dropped')
+    return out
 
 
 def merge_into_verify(verify, collisions):
