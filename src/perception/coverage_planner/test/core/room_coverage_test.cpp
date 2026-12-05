@@ -28,12 +28,11 @@ ToolCoverageProfile contactTool()
 }
 
 // Four walls (inward normals, ids 0..3) and the ceiling (id 4) of a 4 x 3 m room, 2.6 m high.
-std::vector<SurfacePatch> room()
+std::vector<SurfacePatch> room(double rx = kRoomX, double ry = kRoomY, double height = kCeilingZ)
 {
-  const std::vector<Eigen::Vector2d> outline = {
-    {0, 0}, {kRoomX, 0}, {kRoomX, kRoomY}, {0, kRoomY}, {0, 0}};
-  auto patches = makeFacetedWall(outline, 0.0, kCeilingZ, WorkingSide::kLeft, 0);
-  patches.push_back(makeCeilingPatch(0, kRoomX, -kRoomY, 0, kCeilingZ, 4));
+  const std::vector<Eigen::Vector2d> outline = {{0, 0}, {rx, 0}, {rx, ry}, {0, ry}, {0, 0}};
+  auto patches = makeFacetedWall(outline, 0.0, height, WorkingSide::kLeft, 0);
+  patches.push_back(makeCeilingPatch(0, rx, -ry, 0, height, 4));
   return patches;
 }
 
@@ -261,4 +260,90 @@ TEST(RoomCoverage, Deterministic)
   const auto b = planRoomCoverage(patches, contactTool(), options());
   ASSERT_EQ(a.stands.size(), b.stands.size());
   for (size_t i = 0; i < a.stands.size(); ++i) {EXPECT_EQ(a.stands[i].xy, b.stands[i].xy);}
+}
+
+TEST(RoomCoverage, SuccessNeedsTheRequiredCoverage)
+{
+  const auto patches = room();
+  auto o = options();
+  const auto ok = planRoomCoverage(patches, contactTool(), o);
+  EXPECT_TRUE(ok.success) << ok.message;
+  EXPECT_GE(ok.min_covered_percent, o.required_coverage_percent);
+  // everything is planned, owned once and covered, but the bar is above what a plan can reach
+  o.required_coverage_percent = 100.5;
+  const auto strict = planRoomCoverage(patches, contactTool(), o);
+  EXPECT_FALSE(strict.success);
+  for (const auto & a : strict.accounts) {EXPECT_TRUE(a.planned);}
+  EXPECT_GE(strict.min_covered_percent, 99.9);
+}
+
+TEST(RoomCoverage, PatchSizeThatIsNotAMultipleOfTheResolution)
+{
+  // remainders of 0.02 and 0.01 m on a 0.05 m raster: the last cell centre is past the patch edge
+  const auto patches = room(4.02, 3.01, 2.62);
+  const auto plan = planRoomCoverage(patches, contactTool(), options());
+  ASSERT_TRUE(plan.success) << plan.message;
+  for (const auto & a : plan.accounts) {
+    EXPECT_EQ(a.unowned_cells, 0U) << a.patch_id;
+    EXPECT_EQ(a.multiply_owned_cells, 0U) << a.patch_id;
+    EXPECT_GE(a.covered_percent, 99.9) << a.patch_id;
+  }
+  EXPECT_TRUE(checkRoomPlan(plan, patches, contactTool(), options()).empty());
+}
+
+TEST(RoomCoverage, NoSliverColumnsAreLeftUnplanned)
+{
+  // sweep dimensions that leave a sub-cell remainder at a chunk end for several sizes
+  for (const double rx : {3.97, 4.03, 4.46, 5.01}) {
+    const auto patches = room(rx, 3.0, 2.6);
+    const auto plan = planRoomCoverage(patches, contactTool(), options());
+    ASSERT_TRUE(plan.success) << rx << " " << plan.message;
+    for (size_t i = 0; i < 4; ++i) {
+      double covered = 0.0;
+      for (const auto & s : plan.stands) {
+        for (const auto & c : s.columns) {
+          if (c.patch_index == i) {covered += c.u_max - c.u_min;}
+        }
+      }
+      EXPECT_NEAR(covered, patches[i].width(), 1e-6) << "wall " << i << " rx " << rx;
+    }
+    EXPECT_GE(plan.min_covered_percent, 99.9) << rx;
+  }
+}
+
+TEST(RoomCoverage, ReflexCornerGetsNoCornerStand)
+{
+  // L-shaped room: (2, 2) is a reflex corner, the other five are convex
+  const std::vector<Eigen::Vector2d> outline = {
+    {0, 0}, {4, 0}, {4, 2}, {2, 2}, {2, 3}, {0, 3}, {0, 0}};
+  const auto patches = makeFacetedWall(outline, 0.0, 2.6, WorkingSide::kLeft, 0);
+  ASSERT_EQ(patches.size(), 6U);
+  auto o = options();
+  const auto plan = planRoomCoverage(patches, contactTool(), o);
+  ASSERT_TRUE(plan.success) << plan.message;
+  size_t corner_stands = 0;
+  for (const auto & s : plan.stands) {
+    if (!s.corner) {continue;}
+    ++corner_stands;
+    // the reflex corner joins walls 2 (from (4,2) to (2,2)) and 3 (from (2,2) to (2,3))
+    ASSERT_EQ(s.columns.size(), 2U);
+    const size_t a = s.columns[0].patch_index, b = s.columns[1].patch_index;
+    EXPECT_FALSE((a == 2 && b == 3) || (a == 3 && b == 2));
+  }
+  EXPECT_GE(corner_stands, 1U);   // the convex corners still get theirs
+  EXPECT_TRUE(checkRoomPlan(plan, patches, contactTool(), o).empty());
+  for (const auto & acc : plan.accounts) {EXPECT_GE(acc.covered_percent, 99.9);}
+}
+
+TEST(RoomCoverage, CheckUsesTheReachMargin)
+{
+  const auto patches = room();
+  auto o = options();
+  const auto plan = planRoomCoverage(patches, contactTool(), o);
+  ASSERT_TRUE(plan.success) << plan.message;
+  EXPECT_TRUE(checkRoomPlan(plan, patches, contactTool(), o).empty());
+  // a larger margin than the plan was made with must make the check fail: the planner packs
+  // columns up to the reach window less its margin
+  o.reach.reach_margin_m = 0.2;
+  EXPECT_FALSE(checkRoomPlan(plan, patches, contactTool(), o).empty());
 }
