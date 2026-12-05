@@ -406,6 +406,8 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
       }
       in.seq = ++posture_seq_;
       posture_in_.writeFromNonRT(in);
+    });
+
   // Same topic name as JTAC's, so the manager's target_force_n reaches this controller too. Reliable and
   // transient-local, because the contact phase is sent once per stroke and a late joiner needs the last one.
   target_force_sub_ = node.create_subscription<std_msgs::msg::Float64>(
@@ -585,6 +587,8 @@ void CartesianTrackingController::applyPosture(const rclcpp::Time & time)
   } else {
     tracker_->clearPostureTarget();
   }
+}
+
 void CartesianTrackingController::releaseForce()
 {
   if (force_reg_) {
