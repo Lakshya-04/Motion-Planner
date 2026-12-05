@@ -85,6 +85,7 @@ enum class Code
   InvalidGoal,         ///< empty, non-finite or non-increasing trajectory, kinematics failure
   PathToleranceViolated,
   GoalToleranceViolated,   ///< also: goal time tolerance used up
+  Stalled,                 ///< gate closed and no progress for the stall timeout
   Preempted
 };
 
@@ -121,6 +122,12 @@ struct GateConfig
   /// A goal is aborted when more wall time than this factor times (trajectory duration + goal time) has passed; <= 0
   /// switches the cap off. The cap is what ends a goal whose arm never catches up.
   double max_goal_wall_time_factor = 4.0;
+  /// A goal is aborted early when the gate has been (nearly) closed (rate at or below stall_rate) for this many
+  /// seconds AND the tracking error has not decreased by stall_min_progress (m + rad, summed) in that time; <= 0
+  /// switches it off. Needs the controller's tracking error, without it nothing is checked.
+  double stall_timeout = 20.0;      ///< s
+  double stall_rate = 0.05;         ///< clock rate at or below which the gate counts as closed
+  double stall_min_progress = 0.005;   ///< m + rad of error reduction that counts as progress
 };
 
 struct BridgeConfig
@@ -146,7 +153,11 @@ public:
   /// One control step. `q_meas` is the measured joint positions in the configured order, nullptr if there is no
   /// fresh joint state. While running every step carries a reference; the step that ends the goal carries a final
   /// hold reference (success: the last reference, otherwise the measured pose) with zero twist.
-  Step update(double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking = nullptr);
+  Step update(
+    double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking = nullptr,
+    bool contact_phase = false);
+  /// `contact_phase` (the manager's contact stroke is on): a force-limited stroke may legitimately stay behind the
+  /// reference for long, so the stall abort is not applied and its timer restarts when the phase ends.
   /// With `tracking` (the controller's position and orientation error against the reference) the trajectory clock
   /// advances at gateRate() times real time and the twist is scaled by the same rate; nullptr (no or stale
   /// diagnostics), non-finite values or a disabled gate: the clock runs at real time (no gating, never a hold). The
@@ -179,6 +190,11 @@ private:
   double t_end_ = 0.0;     ///< wall time at which the trajectory clock reached the end
   bool ended_ = false;
   double rate_ = 1.0;
+  // stall detection: wall time the gate closed, best error seen since then and when it was reached
+  bool closed_ = false;
+  double closed_since_ = 0.0;
+  double best_error_ = 0.0;
+  double best_time_ = 0.0;
 };
 
 }  // namespace trajectory_reference_bridge

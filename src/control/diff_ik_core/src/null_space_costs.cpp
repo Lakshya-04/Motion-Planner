@@ -73,6 +73,50 @@ JointVector JointEndBiasCost::ascent(
   return g;
 }
 
+JointPostureCost::JointPostureCost(
+  double gain, double max_speed, Eigen::VectorXd weights, std::vector<bool> continuous)
+: gain_(std::isfinite(gain) ? std::max(gain, 0.0) : 0.0),
+  max_speed_(std::isfinite(max_speed) ? max_speed : 0.0),
+  weights_(std::move(weights)), continuous_(std::move(continuous)) {}
+
+void JointPostureCost::setTarget(const JointRef & target)
+{
+  if (target.size() < 1 || target.size() > kMaxJoints || !target.allFinite()) {
+    clearTarget();
+    return;
+  }
+  target_ = target;
+  active_ = true;
+}
+
+void JointPostureCost::clearTarget()
+{
+  active_ = false;
+}
+
+JointVector JointPostureCost::error(const JointRef & q) const
+{
+  if (!active_ || target_.size() != q.size()) {return JointVector::Zero(q.size());}
+  JointVector e = target_ - q;
+  for (Eigen::Index i = 0; i < e.size() && i < static_cast<Eigen::Index>(continuous_.size()); ++i) {
+    if (continuous_[static_cast<size_t>(i)]) {
+      e(i) = std::remainder(e(i), 2.0 * M_PI);   // in [-pi, pi]
+    }
+  }
+  return e;
+}
+
+JointVector JointPostureCost::ascent(
+  const JointRef & q, const JointRef &, const JointRef &) const
+{
+  JointVector g = error(q);
+  for (Eigen::Index i = 0; i < g.size(); ++i) {g(i) *= gain_ * weightAt(weights_, i);}
+  const double norm = g.norm();
+  if (max_speed_ > 0.0 && norm > max_speed_) {g *= max_speed_ / norm;}
+  if (!(max_speed_ > 0.0)) {g.setZero();}
+  return g;
+}
+
 JointVector combinedAscent(
   const std::vector<NullSpaceTerm> & terms, const JointRef & q,
   const JointRef & lower, const JointRef & upper)
