@@ -1,5 +1,7 @@
-# Example only; not loaded by any launch file. Needs a hardware or simulator that exports <joint>/effort
-# command interfaces (not the current MuJoCo plugin or the Gazebo setup, see the README).
+# Example gains. Needs a hardware or simulator that exports <joint>/effort command interfaces. The only launch path
+# that loads this file is sim_gazebo `arm_controller:=joint_impedance` (opt-in, never run in a simulator yet; it
+# replaces joints, effort_limits and kinematics.* from the robot profile and description). The MuJoCo plugin
+# exports no effort interface.
 joint_impedance_controller:
   ros__parameters:
     joints: [joint1, joint2, joint3, joint4, joint5, joint6]
@@ -15,3 +17,18 @@ joint_impedance_controller:
       interface: gravity    # state interface name when source is interface
       timeout: 0.1          # s; a stale topic bias returns ERROR and stops the controller
     diagnostics_rate: 10.0
+    # Null-space posture term, off by default. When on it pulls the joints toward posture.q with torque projected
+    # into the null space of the Jacobian of the chain kinematics.base -> kinematics.tip (Euclidean projector, no
+    # inertia). That chain must contain exactly `joints`. Empty kd: no posture damping.
+    posture:
+      enabled: false
+      kp: [10.0, 10.0, 10.0, 5.0, 5.0, 5.0]   # N m/rad, one value or one per joint
+      kd: [1.0, 1.0, 1.0, 0.5, 0.5, 0.5]      # N m s/rad
+      q: [0.0, -1.57, 1.57, -1.57, -1.57, 0.0]   # preferred configuration, one per joint
+      projector_damping: 0.0001
+    kinematics:
+      plugin_name: kinematics_interface_kdl/KinematicsInterfaceKDL
+      plugin_package: kinematics_interface
+      base: base_link      # used only with posture.enabled
+      tip: link6
+      alpha: 0.0005

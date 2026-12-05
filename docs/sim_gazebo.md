@@ -199,17 +199,34 @@ controller, and compares the effort Gazebo reports for each joint at rest with t
 `--tol` (default 2 N m or N). The telescopic stages are compared as outputs of their own, because Gazebo reports the
 lift joint alone. Result and numbers: [gravity_compensation.md](gravity_compensation.md).
 
-## Effort interfaces (plan only, not implemented)
+## Effort interfaces (`arm_controller:=joint_impedance`, opt-in, never run in Gazebo)
 
-`joint_impedance_controller` writes `<joint>/effort`. Today the Gazebo ros2_control setup exposes position and velocity commands only,
-so the controller cannot run here. Plan: (1) a description flag that adds `<command_interface name="effort"/>` per arm joint to the
-`gz_ros2_control` `<ros2_control>` block and drops position and velocity for those joints (a joint can be claimed by one
-interface type at a time in the controller manager's resource model, so this is a mode, not an addition); (2) set the joint
-`effort` limits and a little joint damping so the implicit physics step stays stable at the control rate; (3) gravity: leave
-Gazebo gravity on, feed the controller `gravity_core` through the `bias` topic or turn per-link gravity off for the arm links
-(`<gravity>false</gravity>`) as the quick test; (4) a spawn of `joint_impedance_controller` next to the existing controllers
-in `config/`, inactive by default; (5) a test that holds a pose, then steps `~/target`, comparing against the MuJoCo effort mode.
-None of this is done; nothing has run in Gazebo.
+`joint_impedance_controller` writes `<joint>/effort`. By default the Gazebo ros2_control setup exposes position and velocity
+commands only, and nothing here changes. The opt-in path:
+
+```bash
+ros2 launch sim_gazebo sim.launch.py arm_controller:=joint_impedance
+```
+
+What it does, all of it config, none of it exercised in a simulator:
+
+1. Launch sets the xacro argument `gz_arm_effort:=true` (read by `mobile_manipulator.ros2_control.xacro`, honoured for
+   `hardware:=gazebo` only). Every arm joint then declares the `effort` command interface and **no** position or velocity
+   command (a joint is claimed by one command type at a time in the controller manager's resource model, so this is a mode,
+   not an addition). State interfaces are unchanged (position, velocity, effort). The lift joint keeps position and velocity,
+   and has no controller in this mode.
+2. `config/controllers.yaml` registers `joint_impedance_controller/JointImpedanceController` next to the other controllers.
+3. The launch file spawns it with the controller's own `config/joint_impedance_controller.yaml`, overriding `joints` (arm
+   joints of the profile, no lift), `effort_limits` (read from the rendered URDF joint limits; a joint without one is an
+   error), `kinematics.base` / `kinematics.tip` (profile `arm_base` and `flange`) and `bias.source: none`. `kp` / `kd` are the
+   example gains when the example has one value per arm joint, else 3 x and 0.3 x the effort limit.
+4. The optional posture term (`posture.enabled`, default false) is sized to the arm joints from the profile home pose when
+   its vectors are empty or mismatched.
+
+Not done, and they matter for a first run: no gravity bias is published, so with Gazebo gravity on the arm sags under
+PD-only control (feed `~/bias` from `gravity_core`, or switch gravity off for the arm links as a quick test); no joint damping
+or stability tuning for the implicit physics step at the control rate; no hold-a-pose-then-step-`~/target` test and no
+comparison against the MuJoCo effort mode. Which of this holds in Gazebo is unknown until someone runs it.
 
 ## Depth sensor (`depth_sensor:=true`)
 

@@ -272,6 +272,87 @@ TEST(JointImpedance, PostureAndBiasCombine) {
   EXPECT_NEAR(tau[1], 2.0 - 10.0 * 0.2, 1e-9);
 }
 
+TEST(JointImpedance, PostureIsOffByDefaultEvenWithAJacobian) {
+  Params p = makeParams(2, 0.0, 0.0, 100.0);  // no posture_* set
+  JointImpedance c(p);
+  VectorXd q = VectorXd::Zero(2), qd = VectorXd::Zero(2), tau;
+  c.engage(q);
+  q << 0.4, -0.3;
+  MatrixXd J(1, 2);
+  J << 1, 0;
+  Input in;
+  in.q = &q; in.qd = &qd; in.jacobian = &J;
+  EXPECT_EQ(c.step(in, 0.001, tau), Status::Ok);
+  EXPECT_DOUBLE_EQ(tau.norm(), 0.0);
+}
+
+TEST(JointImpedance, PostureGainsFollowTheEngagementRamp) {
+  Params p = makeParams(2, 0.0, 0.0, 100.0);
+  p.posture_kp = VectorXd::Constant(2, 10.0);
+  p.q_posture = VectorXd::Zero(2);
+  p.projector_damping = 0.0;
+  p.ramp_time = 1.0;
+  JointImpedance c(p);
+  VectorXd q = VectorXd::Zero(2), qd = VectorXd::Zero(2), tau;
+  c.engage(q);
+  q << 0.1, 0.5;
+  MatrixXd J(1, 2);
+  J << 1, 0;
+  Input in;
+  in.q = &q; in.qd = &qd; in.jacobian = &J;
+  c.step(in, 0.001, tau);
+  EXPECT_NEAR(tau[1], -10.0 * 0.5 * c.gainScale(), 1e-9);
+  EXPECT_LT(std::abs(tau[1]), 0.01);  // ramp has barely started
+  for (int i = 0; i < 1200; ++i) c.step(in, 0.001, tau);
+  EXPECT_NEAR(tau[1], -5.0, 1e-9);    // full gain after the ramp
+}
+
+TEST(JointImpedance, PostureDampingActsOnNullSpaceVelocityOnly) {
+  Params p = makeParams(2, 0.0, 0.0, 100.0);
+  p.posture_kp = VectorXd::Zero(2);
+  p.posture_kd = VectorXd::Constant(2, 4.0);
+  p.q_posture = VectorXd::Zero(2);
+  p.projector_damping = 0.0;
+  JointImpedance c(p);
+  VectorXd q = VectorXd::Zero(2), qd(2), tau;
+  qd << 1.0, 2.0;
+  c.engage(q);
+  MatrixXd J(1, 2);
+  J << 1, 0;
+  Input in;
+  in.q = &q; in.qd = &qd; in.jacobian = &J;
+  c.step(in, 0.001, tau);
+  EXPECT_NEAR(tau[0], 0.0, 1e-9);        // the task joint is not damped by the posture term
+  EXPECT_NEAR(tau[1], -4.0 * 2.0, 1e-9);
+}
+
+TEST(JointImpedance, PostureWithDampedProjectorStaysFiniteAtAZeroJacobian) {
+  Params p = makeParams(3, 0.0, 0.0, 100.0);
+  p.posture_kp = VectorXd::Constant(3, 10.0);
+  p.q_posture = VectorXd::Zero(3);
+  JointImpedance c(p);  // default projector_damping
+  VectorXd q = VectorXd::Zero(3), qd = VectorXd::Zero(3), tau;
+  c.engage(q);
+  q << 0.1, 0.2, 0.3;
+  MatrixXd J = MatrixXd::Zero(2, 3);  // no task: the whole space is null space
+  Input in;
+  in.q = &q; in.qd = &qd; in.jacobian = &J;
+  EXPECT_EQ(c.step(in, 0.001, tau), Status::Ok);
+  EXPECT_TRUE(tau.allFinite());
+  EXPECT_NEAR(tau[2], -3.0, 1e-9);
+}
+
+TEST(JointImpedance, ConstructorRejectsBadPostureParams) {
+  Params p = makeParams(2);
+  p.posture_kp = VectorXd::Constant(2, -1.0);
+  EXPECT_THROW(JointImpedance{p}, std::invalid_argument);
+  p.posture_kp = VectorXd::Constant(3, 1.0);  // wrong size
+  EXPECT_THROW(JointImpedance{p}, std::invalid_argument);
+  p.posture_kp = VectorXd::Constant(2, 1.0);
+  p.projector_damping = -1e-3;
+  EXPECT_THROW(JointImpedance{p}, std::invalid_argument);
+}
+
 TEST(JointImpedance, ClosedLoopSingleJointSettlesWithoutOvershootWhenCriticallyDamped) {
   // I qdd = tau - g, with gravity feedforward; kp = 100, I = 1, kd = 2 sqrt(kp I) = 20.
   Params p = makeParams(1, 100.0, 20.0, 1000.0);

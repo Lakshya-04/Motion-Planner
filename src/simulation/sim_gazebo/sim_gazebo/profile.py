@@ -58,3 +58,52 @@ def trajectory_reference_bridge_overrides(base, ct_params):
     p['kinematics']['tip'] = ct_params['kinematics']['tip']
     p['tool'] = {'xyz': list(ct_params['tool']['xyz']), 'rpy': list(ct_params['tool']['rpy'])}
     return base
+
+
+def arm_joints(profile):
+    """The arm joints only (no lift): what an effort-commanded arm controller owns."""
+    return list(profile.arm_joints)
+
+
+def joint_effort_limits(urdf_xml, joints):
+    """Effort limit of each joint in `joints`, read from the URDF string. Raises ValueError for a joint with no
+    `<limit effort=...>` (a torque limit must come from the description, never a guess)."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(urdf_xml)
+    out = []
+    for name in joints:
+        j = root.find(f"joint[@name='{name}']")
+        lim = j.find('limit') if j is not None else None
+        if lim is None or lim.get('effort') is None:
+            raise ValueError(f'joint {name} has no effort limit in the description')
+        out.append(float(lim.get('effort')))
+    return out
+
+
+def joint_impedance_overrides(base, arm, effort_limits, profile):
+    """joint_impedance_controller's own yaml (dict, edited in place and returned) for this robot's arm joints.
+
+    `joints` and `effort_limits` come from the description. The example `kp` / `kd` are kept when they already have
+    one value per arm joint; otherwise they are derived from the effort limits (kp = 3 x effort, kd = 0.3 x effort,
+    the ratios of the example gains). The posture term stays off unless the yaml enables it; when it is on, the
+    kinematics chain is the arm only (arm_base -> flange) so the Jacobian has one column per commanded joint.
+    """
+    p = base['joint_impedance_controller']['ros__parameters']
+    n = len(arm)
+    p['joints'] = list(arm)
+    p['effort_limits'] = [float(e) for e in effort_limits]
+    for key, ratio in (('kp', 3.0), ('kd', 0.3)):
+        if len(p.get(key, [])) != n:
+            p[key] = [ratio * float(e) for e in effort_limits]
+    p['bias'] = {**p.get('bias', {}), 'source': 'none'}   # nothing publishes a bias in this sim yet
+    kin = p.setdefault('kinematics', {})
+    kin['base'] = profile.frames['arm_base']
+    kin['tip'] = profile.frames['flange']
+    post = p.get('posture', {})
+    if post.get('enabled'):
+        for key in ('kp', 'kd'):
+            if len(post.get(key, [])) != n:
+                post[key] = [0.1 * float(e) for e in effort_limits] if key == 'kp' else [0.0] * n
+        if len(post.get('q', [])) != n:
+            post['q'] = [float(profile.home[j]) for j in arm]
+    return base

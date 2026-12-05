@@ -80,6 +80,19 @@ controller_interface::CallbackReturn JointImpedanceController::on_init()
     declareIfMissing(n, "bias.timeout", 0.1);
     declareIfMissing(n, "target_duration", 2.0);
     declareIfMissing(n, "diagnostics_rate", 10.0);
+    // Null-space posture term, off by default. Needs a Jacobian: kinematics.* names the chain (base -> tip) and the
+    // kinematics_interface plugin, as in cartesian_tracking_controller. The chain must contain exactly `joints`.
+    declareIfMissing(n, "posture.enabled", false);
+    declareIfMissing(n, "posture.kp", std::vector<double>{});
+    declareIfMissing(n, "posture.kd", std::vector<double>{});
+    declareIfMissing(n, "posture.q", std::vector<double>{});
+    declareIfMissing(n, "posture.projector_damping", 1e-4);
+    declareIfMissing(
+      n, "kinematics.plugin_name", std::string("kinematics_interface_kdl/KinematicsInterfaceKDL"));
+    declareIfMissing(n, "kinematics.plugin_package", std::string("kinematics_interface"));
+    declareIfMissing(n, "kinematics.base", std::string(""));
+    declareIfMissing(n, "kinematics.tip", std::string(""));
+    declareIfMissing(n, "kinematics.alpha", 0.0005);
     // The interface list is needed before configure (the controller manager asks for it on load).
     joints_ = n.get_parameter("joints").as_string_array();
     if (n.get_parameter("bias.source").as_string() == "interface") {
@@ -137,6 +150,43 @@ controller_interface::CallbackReturn JointImpedanceController::on_configure(
     p.ramp_time = node.get_parameter("ramp_time").as_double();
     p.ramp_bias = node.get_parameter("ramp_bias").as_bool();
     p.tau_rate_limit = node.get_parameter("torque_rate_limit").as_double();
+    posture_enabled_ = node.get_parameter("posture.enabled").as_bool();
+    if (posture_enabled_) {
+      p.posture_kp = perJoint(node.get_parameter("posture.kp").as_double_array(), n_, "posture.kp");
+      const auto pkd = node.get_parameter("posture.kd").as_double_array();
+      p.posture_kd = pkd.empty() ? Eigen::VectorXd::Zero(static_cast<Eigen::Index>(n_)) :
+        perJoint(pkd, n_, "posture.kd");
+      const auto pq = node.get_parameter("posture.q").as_double_array();
+      if (pq.size() != n_) {
+        return fail("posture.q needs one preferred position per joint");
+      }
+      p.q_posture = Eigen::Map<const Eigen::VectorXd>(pq.data(), static_cast<Eigen::Index>(n_));
+      p.projector_damping = node.get_parameter("posture.projector_damping").as_double();
+      tip_ = node.get_parameter("kinematics.tip").as_string();
+      if (tip_.empty() || node.get_parameter("kinematics.base").as_string().empty()) {
+        return fail("posture.enabled needs kinematics.base and kinematics.tip");
+      }
+      if (get_robot_description().empty()) {
+        return fail("posture.enabled needs the robot_description");
+      }
+      ik_.reset();   // before the loader that owns its library is replaced
+      ik_loader_ = std::make_unique<pluginlib::ClassLoader<kinematics_interface::KinematicsInterface>>(
+        node.get_parameter("kinematics.plugin_package").as_string(),
+        "kinematics_interface::KinematicsInterface");
+      ik_.reset(ik_loader_->createUnmanagedInstance(
+          node.get_parameter("kinematics.plugin_name").as_string()));
+      if (!ik_->initialize(
+          get_robot_description(), node.get_node_parameters_interface(), "kinematics"))
+      {
+        return fail("kinematics plugin initialize() failed");
+      }
+      jac_.resize(6, static_cast<Eigen::Index>(n_));
+      jac_.setZero();
+      jacobian_dyn_ = Eigen::MatrixXd::Zero(6, static_cast<Eigen::Index>(n_));
+    } else {
+      ik_.reset();
+      ik_loader_.reset();
+    }
     law_ = std::make_unique<joint_impedance_core::JointImpedance>(p);
   } catch (const std::exception & e) {
     return fail(std::string("on_configure: ") + e.what());
@@ -320,6 +370,15 @@ controller_interface::return_type JointImpedanceController::update(
   in.q = &q_;
   in.qd = &qd_;
   in.bias = bias;
+  if (posture_enabled_) {
+    if (!ik_->calculate_jacobian(q_, tip_, jac_)) {
+      writeZero();
+      publishDiagnostics(Status::KinematicsFailed, 0.0);
+      return controller_interface::return_type::OK;
+    }
+    jacobian_dyn_ = jac_;   // the core takes a dynamic MatrixXd
+    in.jacobian = &jacobian_dyn_;
+  }
   const auto s = law_->step(in, period.seconds(), tau_);
   if (s == joint_impedance_core::Status::InvalidInput) {
     writeZero();

@@ -8,6 +8,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(controller_interface REQUIRED)
 find_package(joint_impedance_core REQUIRED)
+find_package(kinematics_interface REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(hardware_interface REQUIRED)
 find_package(pluginlib REQUIRED)
@@ -28,6 +29,7 @@ ament_target_dependencies(joint_impedance_controller PUBLIC
   controller_interface
   Eigen3
   hardware_interface
+  kinematics_interface
   pluginlib
   rclcpp
   rclcpp_lifecycle
@@ -47,7 +49,7 @@ install(TARGETS joint_impedance_controller
 
 ament_export_include_directories(include)
 ament_export_libraries(joint_impedance_controller)
-ament_export_dependencies(controller_interface joint_impedance_core hardware_interface pluginlib rclcpp_lifecycle realtime_tools)
+ament_export_dependencies(controller_interface joint_impedance_core hardware_interface kinematics_interface pluginlib rclcpp_lifecycle realtime_tools)
 
 if(BUILD_TESTING)
   # No controller gtest yet: the law is tested in joint_impedance_core; this plugin has not been compiled.
