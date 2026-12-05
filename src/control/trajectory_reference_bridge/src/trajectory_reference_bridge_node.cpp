@@ -85,7 +85,7 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
     absolute(controller, "reference_pose"), rclcpp::SystemDefaultsQoS());
   twist_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(
     absolute(controller, "reference_twist"), rclcpp::SystemDefaultsQoS());
-  posture_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>(
+  posture_pub_ = create_publisher<sensor_msgs::msg::JointState>(
     absolute(controller, "posture_reference"), rclcpp::SystemDefaultsQoS());
   js_sub_ = create_subscription<sensor_msgs::msg::JointState>(
     "joint_states", rclcpp::SensorDataQoS(),
@@ -113,6 +113,7 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
           const auto v = p.as_bool_array();
           std_msgs::msg::Bool phase;
           phase.data = std::any_of(v.begin(), v.end(), [](bool b) {return b;});
+          contact_phase_ = phase.data;
           phase_pub_->publish(phase);
         }
       }
@@ -287,8 +288,10 @@ void TrajectoryReferenceBridgeNode::publishReference(const Reference & ref)
 void TrajectoryReferenceBridgeNode::publishPosture(const Eigen::VectorXd & q_planned)
 {
   if (!publish_posture_ || q_planned.size() != static_cast<Eigen::Index>(joints_.size())) {return;}
-  std_msgs::msg::Float64MultiArray m;
-  m.data.assign(q_planned.data(), q_planned.data() + q_planned.size());
+  sensor_msgs::msg::JointState m;
+  m.header.stamp = get_clock()->now();
+  m.name = joints_;
+  m.position.assign(q_planned.data(), q_planned.data() + q_planned.size());
   posture_pub_->publish(m);
 }
 
@@ -327,7 +330,7 @@ void TrajectoryReferenceBridgeNode::onTimer()
     finishGoal(exec_->cancel(q));
     return;
   }
-  const Step step = exec_->update(now, q, trackingError(now));
+  const Step step = exec_->update(now, q, trackingError(now), contact_phase_);
   if (!step.terminal && step.has_reference) {
     publishReference(step.reference);
     publishPosture(step.desired);

@@ -16,6 +16,7 @@ find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(realtime_tools REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(urdf REQUIRED)
 
@@ -37,6 +38,7 @@ ament_target_dependencies(cartesian_tracking_controller PUBLIC
   rclcpp
   rclcpp_lifecycle
   realtime_tools
+  sensor_msgs
   std_msgs
   urdf
 )

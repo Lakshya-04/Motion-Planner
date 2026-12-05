@@ -176,7 +176,8 @@ double TrajectoryExecution::gateRate(const GateConfig & g, const TrackingError &
   return 1.0 - (err - g.error_low) / (g.error_high - g.error_low);
 }
 
-Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking)
+Step TrajectoryExecution::update(
+  double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking, bool contact_phase)
 {
   if (state_ != State::Running) {
     Step st;
@@ -212,7 +213,9 @@ Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas, con
   }
 
   // No-progress abort: the gate is closed (the arm is too far from the reference) and the error is not shrinking.
-  if (tracking && cfg_.gate.enabled && cfg_.gate.stall_timeout > 0.0 && !ended_ && rate_ <= cfg_.gate.stall_rate) {
+  if (tracking && !contact_phase && cfg_.gate.enabled && cfg_.gate.stall_timeout > 0.0 && !ended_ &&
+    rate_ <= cfg_.gate.stall_rate)
+  {
     const double err = tracking->position + tracking->orientation;
     if (!closed_) {
       closed_ = true;

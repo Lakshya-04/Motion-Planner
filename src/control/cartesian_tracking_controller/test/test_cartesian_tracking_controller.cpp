@@ -22,6 +22,7 @@
 #include "lifecycle_msgs/msg/state.hpp"
 #include "pluginlib/class_loader.hpp"
 #include "rclcpp/executors/single_threaded_executor.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 
 namespace
@@ -134,7 +135,7 @@ public:
     twist_pub_ = test_node_->create_publisher<geometry_msgs::msg::TwistStamped>(
       "/" + name + "/reference_twist", 10);
     tool_pub_ = test_node_->create_publisher<Float64MultiArray>("/" + name + "/tool_offset", 10);
-    posture_pub_ = test_node_->create_publisher<Float64MultiArray>("/" + name + "/posture_reference", 10);
+    posture_pub_ = test_node_->create_publisher<sensor_msgs::msg::JointState>("/" + name + "/posture_reference", 10);
     diag_sub_ = test_node_->create_subscription<Float64MultiArray>(
       "/" + name + "/diagnostics", 10, [this](const Float64MultiArray::SharedPtr m) {
         diag_ = m->data;
@@ -211,10 +212,11 @@ public:
     tool_pub_->publish(m);
   }
 
-  void posture(const std::vector<double> & v)
+  void posture(const std::vector<double> & v, const std::vector<std::string> & names = kJoints)
   {
-    Float64MultiArray m;
-    m.data = v;
+    sensor_msgs::msg::JointState m;
+    m.name = names;
+    m.position = v;
     posture_pub_->publish(m);
   }
 
@@ -265,7 +267,8 @@ private:
   rclcpp::Node::SharedPtr test_node_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr twist_pub_;
-  rclcpp::Publisher<Float64MultiArray>::SharedPtr tool_pub_, posture_pub_;
+  rclcpp::Publisher<Float64MultiArray>::SharedPtr tool_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr posture_pub_;
   rclcpp::Subscription<Float64MultiArray>::SharedPtr diag_sub_;
   std::map<std::string, hardware_interface::CommandInterface::SharedPtr> cmd_;
   std::vector<hardware_interface::StateInterface::SharedPtr> state_;
@@ -330,10 +333,25 @@ TEST(CartesianTrackingController, PostureTargetShowsInDiagnosticsAndGoesStale)
   const auto v = contactTwist(kin, qd);
   EXPECT_LT(v.norm(), 1e-4);
 
-  // a wrong-sized target is ignored (the old one stays), a stale one disables the term
-  r.posture({0.0, 1.0});
+  // a target that lacks a joint is ignored (the old one stays)
+  r.posture({0.0, 1.0}, {"joint1", "joint2"});
   r.step();
   EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // an unknown joint name is ignored too
+  auto bad_names = kJoints;
+  bad_names[2] = "not_a_joint";
+  r.posture(kQ, bad_names);
+  r.step();
+  EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // another order is mapped by name: the same target in swapped order gives the same error
+  auto swapped_names = kJoints;
+  auto swapped = target;
+  std::swap(swapped_names[1], swapped_names[4]);
+  std::swap(swapped[1], swapped[4]);
+  r.posture(swapped, swapped_names);
+  r.step();
+  EXPECT_NEAR(r.diag()[9], 0.5, 1e-9);
+  // a stale one disables the term
   r.skip(1.0);
   r.pose(contactPose(kin, kTool));
   r.step();

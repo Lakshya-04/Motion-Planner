@@ -74,6 +74,18 @@ TEST(JointPostureCost, PullsTowardsTargetAndIsZeroWithout)
   EXPECT_EQ(cost.ascent(q, lo, hi).norm(), 0.0);
 }
 
+TEST(JointPostureCost, ContinuousJointsTakeTheShortestWayRound)
+{
+  JointPostureCost cost(1.0, 10.0, Eigen::VectorXd(), {true, false});
+  const Eigen::VectorXd lo = vec({-5, -5}), hi = vec({5, 5});
+  // q = 3.0 rad, target = -3.0 rad: the short way is +0.283 rad across the wrap; the limited joint goes the long way
+  cost.setTarget(vec({-3.0, -3.0}));
+  const JointVector g = cost.ascent(vec({3.0, 3.0}), lo, hi);
+  EXPECT_NEAR(g(0), 2.0 * M_PI - 6.0, 1e-12);
+  EXPECT_NEAR(g(1), -6.0, 1e-12);
+  EXPECT_NEAR(cost.error(vec({3.0, 3.0}))(0), 2.0 * M_PI - 6.0, 1e-12);
+}
+
 TEST(JointPostureCost, SpeedIsLimitedAndBadTargetClears)
 {
   JointPostureCost cost(10.0, 0.3);

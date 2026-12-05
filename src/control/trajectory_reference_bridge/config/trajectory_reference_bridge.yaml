@@ -34,6 +34,6 @@ trajectory_reference_bridge:
     stall_timeout: 20.0            # s, 0 = off (then only the wall time cap ends a stuck goal)
     stall_min_progress: 0.005      # m + rad
     # The planned joint configuration at the reference time goes to /<controller_name>/posture_reference
-    # (Float64MultiArray, joints in the order above) so the controller can keep the redundancy near the plan.
+    # (sensor_msgs/JointState with the joint names above) so the controller can keep the redundancy near the plan.
     posture_reference_enabled: true
     diagnostics_timeout: 0.5       # s, an older diagnostics message counts as missing

@@ -17,6 +17,7 @@
 #include "pluginlib/class_loader.hpp"
 #include "realtime_tools/realtime_buffer.hpp"
 #include "realtime_tools/realtime_publisher.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "semantic_components/force_torque_sensor.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/float64.hpp"
@@ -123,6 +124,7 @@ private:
   double posture_timeout_ = 0.5;      ///< s; the posture target is ignored when older (<= 0: never)
   bool posture_enabled_ = false;      ///< posture.gain > 0
   bool have_posture_ = false;
+  bool posture_warned_ = false;   // callback only
   enum class RefState { None, Stale, Fresh } ref_state_ = RefState::None;
   bool twist_fresh_ = false;
   bool have_pose_ = false, have_twist_ = false, have_plane_ = false;
@@ -133,7 +135,8 @@ private:
 
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr twist_sub_;
-  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr plane_sub_, tool_sub_, posture_sub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr plane_sub_, tool_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr posture_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr target_force_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr phase_sub_;
   std::shared_ptr<rclcpp::Publisher<std_msgs::msg::Float64MultiArray>> diag_pub_;

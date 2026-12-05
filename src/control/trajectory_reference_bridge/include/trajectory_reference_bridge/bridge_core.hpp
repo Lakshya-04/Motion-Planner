@@ -153,7 +153,11 @@ public:
   /// One control step. `q_meas` is the measured joint positions in the configured order, nullptr if there is no
   /// fresh joint state. While running every step carries a reference; the step that ends the goal carries a final
   /// hold reference (success: the last reference, otherwise the measured pose) with zero twist.
-  Step update(double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking = nullptr);
+  Step update(
+    double now, const Eigen::VectorXd * q_meas, const TrackingError * tracking = nullptr,
+    bool contact_phase = false);
+  /// `contact_phase` (the manager's contact stroke is on): a force-limited stroke may legitimately stay behind the
+  /// reference for long, so the stall abort is not applied and its timer restarts when the phase ends.
   /// With `tracking` (the controller's position and orientation error against the reference) the trajectory clock
   /// advances at gateRate() times real time and the twist is scaled by the same rate; nullptr (no or stale
   /// diagnostics), non-finite values or a disabled gate: the clock runs at real time (no gating, never a hold). The

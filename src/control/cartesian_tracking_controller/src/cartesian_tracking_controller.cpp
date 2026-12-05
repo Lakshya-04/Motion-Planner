@@ -390,18 +390,28 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
       tool_in_.writeFromNonRT(in);
     });
 
-  posture_sub_ = node.create_subscription<std_msgs::msg::Float64MultiArray>(
+  // Joint positions by name, so a bridge with another joint order cannot send a target to the wrong joints; a message
+  // that lacks one of this controller's joints (or has a bad value) is ignored with one warning.
+  posture_sub_ = node.create_subscription<sensor_msgs::msg::JointState>(
     "~/posture_reference", rclcpp::SystemDefaultsQoS(),
-    [this](const std_msgs::msg::Float64MultiArray::SharedPtr m) {
-      if (m->data.size() != n_) {
-        RCLCPP_WARN(
-          get_node()->get_logger(), "posture_reference needs one position per joint (%zu values)", n_);
-        return;
-      }
+    [this](const sensor_msgs::msg::JointState::SharedPtr m) {
       Input<diff_ik_core::kMaxJoints> in;
-      std::copy(m->data.begin(), m->data.end(), in.v.begin());
-      if (!std::all_of(m->data.begin(), m->data.end(), [](double x) {return std::isfinite(x);})) {
-        RCLCPP_WARN(get_node()->get_logger(), "posture_reference is not finite, ignored");
+      bool ok = m->position.size() >= m->name.size();
+      for (size_t j = 0; ok && j < n_; ++j) {
+        const auto it = std::find(m->name.begin(), m->name.end(), joints_[j]);
+        const size_t k = static_cast<size_t>(it - m->name.begin());
+        ok = it != m->name.end() && std::isfinite(m->position[k]);
+        if (ok) {
+          in.v[j] = m->position[k];
+        }
+      }
+      if (!ok) {
+        if (!posture_warned_) {
+          posture_warned_ = true;
+          RCLCPP_WARN(
+            get_node()->get_logger(),
+            "posture_reference must name every controller joint with a finite position; ignored");
+        }
         return;
       }
       in.seq = ++posture_seq_;

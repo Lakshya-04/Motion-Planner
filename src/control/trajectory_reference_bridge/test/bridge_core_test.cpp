@@ -482,6 +482,28 @@ TEST(Stall, ProgressOrAnOpenGateKeepsTheGoalRunning)
   EXPECT_EQ(ex.update(19.5, &q, &bad).code, Code::Stalled);     // 5.5 s closed
 }
 
+TEST(Stall, NotAppliedDuringAContactPhaseAndRestartsAfterIt)
+{
+  BridgeConfig cfg = gatedConfig(1000.0);
+  cfg.gate.stall_timeout = 5.0;
+  TrajectoryExecution ex(cfg);
+  std::string msg;
+  Tolerances tol;
+  tol.goal_time = 1.0;
+  const JointTrajectory tr = makeTrajectory();
+  ASSERT_EQ(ex.start(tr, tol, 0.0, msg), Code::None);
+  VectorXd q = tr.points[0].positions;
+  const TrackingError bad{0.5, 0.0};
+  // a force-limited stroke stays behind the reference for much longer than the timeout: no abort
+  for (double now = 1.0; now <= 60.0; now += 1.0) {
+    ASSERT_EQ(ex.update(now, &q, &bad, true).state, State::Running) << now;
+  }
+  // the phase ends: the stall timer starts then, not at the start of the stroke
+  ASSERT_EQ(ex.update(61.0, &q, &bad, false).state, State::Running);
+  EXPECT_EQ(ex.update(65.0, &q, &bad, false).state, State::Running);
+  EXPECT_EQ(ex.update(66.5, &q, &bad, false).code, Code::Stalled);
+}
+
 TEST(Stall, OffWithoutTimeoutOrWithoutTracking)
 {
   BridgeConfig cfg = gatedConfig(1000.0);

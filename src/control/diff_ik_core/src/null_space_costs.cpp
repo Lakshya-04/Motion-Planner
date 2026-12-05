@@ -73,10 +73,11 @@ JointVector JointEndBiasCost::ascent(
   return g;
 }
 
-JointPostureCost::JointPostureCost(double gain, double max_speed, Eigen::VectorXd weights)
+JointPostureCost::JointPostureCost(
+  double gain, double max_speed, Eigen::VectorXd weights, std::vector<bool> continuous)
 : gain_(std::isfinite(gain) ? std::max(gain, 0.0) : 0.0),
   max_speed_(std::isfinite(max_speed) ? max_speed : 0.0),
-  weights_(std::move(weights)) {}
+  weights_(std::move(weights)), continuous_(std::move(continuous)) {}
 
 void JointPostureCost::setTarget(const JointRef & target)
 {
@@ -96,7 +97,13 @@ void JointPostureCost::clearTarget()
 JointVector JointPostureCost::error(const JointRef & q) const
 {
   if (!active_ || target_.size() != q.size()) {return JointVector::Zero(q.size());}
-  return target_ - q;
+  JointVector e = target_ - q;
+  for (Eigen::Index i = 0; i < e.size() && i < static_cast<Eigen::Index>(continuous_.size()); ++i) {
+    if (continuous_[static_cast<size_t>(i)]) {
+      e(i) = std::remainder(e(i), 2.0 * M_PI);   // in [-pi, pi]
+    }
+  }
+  return e;
 }
 
 JointVector JointPostureCost::ascent(
