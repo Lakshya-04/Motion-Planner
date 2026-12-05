@@ -62,3 +62,13 @@ TEST(Serpentine, StowDoesNotLowerWhenAlreadyLow)
   EXPECT_FALSE(decideStowLower(true, true, at(0, 0, 1.1), 1.2).lower);
   EXPECT_TRUE(decideStowLower(true, true, at(0, 0, 1.25), 1.2).lower);
 }
+
+TEST(SameStartRetryAttempts, CappedAtTwoAndAtLeastOne)
+{
+  EXPECT_EQ(sameStartRetryAttempts(6), 2);
+  EXPECT_EQ(sameStartRetryAttempts(2), 2);
+  EXPECT_EQ(sameStartRetryAttempts(1), 1);
+  EXPECT_EQ(sameStartRetryAttempts(0), 1);
+  EXPECT_EQ(sameStartRetryAttempts(-3), 1);
+  EXPECT_EQ(sameStartRetryAttempts(6, 3), 3);
+}

@@ -55,4 +55,13 @@ inline StowLowerDecision decideStowLower(
   return d;
 }
 
+/// Attempts of a retract retry that runs from the same start state as the attempt before: the planners' answer for a
+/// start state in collision with the scene does not change between tries (6 of 6 identical aborts in 6 ms to 2.4 s
+/// each in the Gazebo run), so the retries before the next recovery step (jog, wall out of the scene) are capped.
+/// Always at least one, never more than `configured`.
+inline int sameStartRetryAttempts(int configured, int cap = 2)
+{
+  return configured < 1 ? 1 : (configured < cap ? configured : cap);
+}
+
 }  // namespace manipulation_manager
