@@ -300,7 +300,7 @@ TEST(CartesianTrackingController, ConfiguresAndActivates)
   ASSERT_TRUE(r.activate());
   // nothing received yet: holds and says so
   EXPECT_EQ(norm(r.step()), 0.0);
-  ASSERT_EQ(r.diag().size(), 6u);
+  ASSERT_EQ(r.diag().size(), 9u);
   EXPECT_EQ(r.diag()[0], 1.0);
 }
 
@@ -332,14 +332,17 @@ TEST(CartesianTrackingController, ConstantTwistMovesJointsAndFillsDiagnostics)
   EXPECT_NEAR(v.tail<3>().norm(), 0.0, 1e-4);
 
   const auto & d = r.diag();
-  ASSERT_EQ(d.size(), 6u);
+  ASSERT_EQ(d.size(), 9u);
   EXPECT_EQ(d[0], 0.0);                 // status Ok
   EXPECT_NEAR(d[1], 0.0, 1e-9);         // reference is the current pose
   EXPECT_NEAR(d[2], 0.0, 1e-9);
   EXPECT_GT(d[3], 0.0);                 // sigma_min
   EXPECT_NEAR(d[4], 1.0, 1e-9);         // twist not limited
   EXPECT_GT(d[5], 0.0);                 // joint limit margin
-  ASSERT_EQ(r.diagLabels().size(), 6u);
+  EXPECT_EQ(d[6], 0.0);                 // force regulation off: no normal force, speed or offset
+  EXPECT_EQ(d[7], 0.0);
+  EXPECT_EQ(d[8], 0.0);
+  ASSERT_EQ(r.diagLabels().size(), 9u);
   EXPECT_EQ(r.diagLabels()[3], "sigma_min");
 
   // the opposite twist gives the opposite commands
