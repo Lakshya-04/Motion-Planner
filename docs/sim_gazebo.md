@@ -310,9 +310,10 @@ Turn it into video on a host with ffmpeg (ROS-free):
 film_encode.py OUT/run_film.json --out run.mp4 --gif run.gif      # mp4 at 12 fps (x24 real time with the default 2 s), gif 560 px, 6 fps
 ```
 
-The gif shrinks palette, then frame rate, then width until it is at most `--gif-max-mb` (default 4). `docker/tools/media_gate.py RUN_DIR`
-prints PASS only for a run with `verify_result.json` passed, `coverage_percent` >= 80 (`--min-coverage`) and a `collisions` block with
-`count` 0 (a missing block fails: not proven collision-free); use it before a film goes into the README.
+The gif shrinks palette, then frame rate, then width until it is at most `--gif-max-mb` (default 4). `docker/tools/media_gate.py RUN_DIR` prints PASS only for a run whose `verify_result.json` has `passed_overall` true,
+`coverage_percent` >= 80 (`--min-coverage`) and a `collisions` block with `count` 0, `verified` true and `unmeasured` empty
+(entries accepted one by one with `--allow-unmeasured NAME`, default none). A missing block fails (not proven collision-free), and a FAIL
+prints every reason, including the scorer's `unverified_reasons`. Use it before a film goes into the README.
 
 Not verified: no pass has been filmed yet. The default camera pose was worked out by hand from the wall (x 0.915, patch from
 y 0.3) and the spawn point, not checked in a frame (the arm and the base may be partly out of view or occluded by the wall at the

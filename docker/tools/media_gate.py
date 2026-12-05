@@ -5,10 +5,12 @@
 
 Reads RUN_DIR/verify_result.json and prints `PASS` (exit 0) only when ALL hold, else `FAIL: <reasons>` (exit 1; exit 2 when the
 file is missing or not JSON):
-  - the verify result passed (`passed_overall` when present, else `passed`; a missing flag fails),
+  - the verify result passed (`passed_overall`, which is passed and collisions verified; when absent `passed`; a missing flag fails),
   - `coverage_percent` (0..100) >= --min-coverage (default 80),
-  - the `collisions` block (collision scorer, docs/collision_scorer.md) is present with `count` == 0. A missing block means the
-    run was never collision-scored, so it is NOT proven collision-free and fails.
+  - the `collisions` block (collision scorer, docs/collision_scorer.md) is present with `count` == 0 and `verified` true. A missing
+    block means the run was never collision-scored, so it is NOT proven collision-free and fails,
+  - `collisions.unmeasured` (contact classes the scorer cannot see, e.g. arm_links) is empty, except for entries named with
+    --allow-unmeasured NAME (repeatable; default none). A missing `unmeasured` key counts as empty only if `verified` is true.
 """
 import argparse
 import json
@@ -16,7 +18,7 @@ import os
 import sys
 
 
-def check(verify, min_coverage=80.0):
+def check(verify, min_coverage=80.0, allow_unmeasured=()):
     """-> list of reasons the run fails the gate (empty = PASS)."""
     why = []
     flag = verify.get('passed_overall', verify.get('passed'))
@@ -32,6 +34,13 @@ def check(verify, min_coverage=80.0):
         why.append('no collisions block: not proven collision-free')
     elif col['count'] != 0:
         why.append('%d collision(s)' % col['count'])
+    if isinstance(col, dict):
+        if col.get('verified') is not True:
+            why.append('collisions not verified' + ''.join('; ' + str(r) for r in col.get('unverified_reasons') or []))
+        un = col.get('unmeasured') or []
+        left = [u for u in un if u not in allow_unmeasured] if isinstance(un, list) else [un]
+        if left:
+            why.append('unmeasured: ' + ', '.join(map(str, left)))
     return why
 
 
@@ -39,6 +48,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run_dir')
     ap.add_argument('--min-coverage', type=float, default=80.0)
+    ap.add_argument('--allow-unmeasured', action='append', default=[], metavar='NAME',
+                    help='accept this collisions.unmeasured entry (repeatable; default none)')
     args = ap.parse_args(argv)
     path = os.path.join(args.run_dir, 'verify_result.json')
     try:
@@ -49,7 +60,7 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         print('FAIL: cannot read %s (%s)' % (path, e))
         return 2
-    why = check(verify, args.min_coverage)
+    why = check(verify, args.min_coverage, args.allow_unmeasured)
     print('FAIL: ' + '; '.join(why) if why else 'PASS')
     return 1 if why else 0
 

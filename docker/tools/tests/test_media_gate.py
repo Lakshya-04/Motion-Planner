@@ -11,7 +11,8 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import media_gate  # noqa: E402
 
-GOOD = {'passed': True, 'coverage_percent': 92.0, 'collisions': {'count': 0, 'passed': True}}
+GOOD = {'passed': True, 'passed_overall': True, 'coverage_percent': 92.0,
+        'collisions': {'count': 0, 'passed': True, 'verified': True, 'unverified_reasons': [], 'unmeasured': []}}
 
 
 def run(tmp_path, verify, *args):
@@ -36,7 +37,7 @@ def test_malformed_collisions_fail(tmp_path, col):
 
 
 def test_collision_count_fails(tmp_path, capsys):
-    assert run(tmp_path, dict(GOOD, collisions={'count': 2})) == 1
+    assert run(tmp_path, dict(GOOD, collisions=dict(GOOD['collisions'], count=2))) == 1
     assert '2 collision' in capsys.readouterr().out
 
 
@@ -54,6 +55,7 @@ def test_verify_not_passed_fails(tmp_path):
     # passed_overall wins over passed
     assert run(tmp_path, dict(GOOD, passed_overall=False)) == 1
     assert run(tmp_path, dict(GOOD, passed=False, passed_overall=True)) == 0
+    assert run(tmp_path, {k: v for k, v in GOOD.items() if k != 'passed_overall'}) == 0
 
 
 def test_unreadable(tmp_path, capsys):
@@ -61,3 +63,24 @@ def test_unreadable(tmp_path, capsys):
     assert run(tmp_path, '{not json') == 2
     assert run(tmp_path, '[1]') == 2
     assert capsys.readouterr().out.count('FAIL') == 3
+
+
+def col(**kw):
+    return dict(GOOD, collisions=dict(GOOD['collisions'], **kw))
+
+
+def test_unverified_fails_with_reasons(tmp_path, capsys):
+    assert run(tmp_path, col(verified=False, unverified_reasons=['no stage windows'])) == 1
+    out = capsys.readouterr().out
+    assert 'not verified' in out and 'no stage windows' in out
+    c = dict(GOOD['collisions'])
+    del c['verified']
+    assert run(tmp_path, dict(GOOD, collisions=c)) == 1
+
+
+def test_unmeasured_fails_unless_allowed(tmp_path, capsys):
+    assert run(tmp_path, col(unmeasured=['arm_links'])) == 1
+    assert 'unmeasured: arm_links' in capsys.readouterr().out
+    assert run(tmp_path, col(unmeasured=['arm_links']), '--allow-unmeasured', 'arm_links') == 0
+    assert run(tmp_path, col(unmeasured=['arm_links', 'x']), '--allow-unmeasured', 'arm_links') == 1
+    assert run(tmp_path, col(unmeasured=['a', 'b']), '--allow-unmeasured', 'a', '--allow-unmeasured', 'b') == 0
