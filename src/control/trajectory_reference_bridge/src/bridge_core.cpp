@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "diff_ik_core/pose_error.hpp"
 
@@ -132,6 +133,7 @@ Code TrajectoryExecution::start(
   t_end_ = 0.0;
   ended_ = false;
   rate_ = 1.0;
+  closed_ = false;
   state_ = State::Running;
   return Code::None;
 }
@@ -207,6 +209,29 @@ Step TrajectoryExecution::update(double now, const Eigen::VectorXd * q_meas, con
     return finish(State::Aborted, Code::GoalToleranceViolated,
              "goal not reached within the wall time cap (the arm did not keep up with the trajectory)",
              q_meas, nullptr);
+  }
+
+  // No-progress abort: the gate is closed (the arm is too far from the reference) and the error is not shrinking.
+  if (tracking && cfg_.gate.enabled && cfg_.gate.stall_timeout > 0.0 && !ended_ && rate_ <= cfg_.gate.stall_rate) {
+    const double err = tracking->position + tracking->orientation;
+    if (!closed_) {
+      closed_ = true;
+      closed_since_ = best_time_ = now;
+      best_error_ = err;
+    } else if (err < best_error_ - cfg_.gate.stall_min_progress) {
+      best_error_ = err;
+      best_time_ = now;
+    }
+    if (now - best_time_ > cfg_.gate.stall_timeout) {
+      char buf[200];
+      std::snprintf(
+        buf, sizeof(buf),
+        "arm stalled: tracking error %.3f m / %.3f rad not decreasing for %.0f s with the gate closed (trajectory "
+        "clock %.1f of %.1f s)", tracking->position, tracking->orientation, now - best_time_, tau_, T);
+      return finish(State::Aborted, Code::Stalled, buf, q_meas, nullptr);
+    }
+  } else {
+    closed_ = false;
   }
 
   Step st;

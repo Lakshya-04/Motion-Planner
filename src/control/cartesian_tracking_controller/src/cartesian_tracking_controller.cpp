@@ -21,9 +21,11 @@ const char * const kRefNames[13] = {
   "twist.linear.x", "twist.linear.y", "twist.linear.z",
   "twist.angular.x", "twist.angular.y", "twist.angular.z"};
 
-const char * const kDiagLabels[6] = {
+// diagnostics.data[6] (posture_error) is NaN without a fresh posture target
+constexpr size_t kDiagSize = 7;
+const char * const kDiagLabels[kDiagSize] = {
   "status", "position_error", "orientation_error", "sigma_min", "twist_scale",
-  "joint_limit_margin"};
+  "joint_limit_margin", "posture_error"};
 
 template<typename T>
 void declareIfMissing(rclcpp_lifecycle::LifecycleNode & node, const std::string & name, const T & v)
@@ -96,6 +98,9 @@ controller_interface::CallbackReturn CartesianTrackingController::on_init()
     declareIfMissing(n, "position_margin", 0.0);
     declareIfMissing(n, "reference_timeout", 0.5);
     declareIfMissing(n, "diagnostics_rate", 10.0);
+    declareIfMissing(n, "posture.gain", 0.5);
+    declareIfMissing(n, "posture.max_speed", 0.1);
+    declareIfMissing(n, "posture.timeout", 0.5);
   } catch (const std::exception & e) {
     RCLCPP_FATAL(get_node()->get_logger(), "on_init: %s", e.what());
     return controller_interface::CallbackReturn::ERROR;
@@ -229,6 +234,15 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
     tp.max_linear_twist = node.get_parameter("max_linear_twist").as_double();
     tp.max_angular_twist = node.get_parameter("max_angular_twist").as_double();
     tp.dt = 1.0 / static_cast<double>(get_update_rate());
+    tp.posture.gain = node.get_parameter("posture.gain").as_double();
+    tp.posture.max_speed = node.get_parameter("posture.max_speed").as_double();
+    posture_timeout_ = node.get_parameter("posture.timeout").as_double();
+    if (!std::isfinite(tp.posture.gain) || tp.posture.gain < 0.0 || !std::isfinite(tp.posture.max_speed) ||
+      tp.posture.max_speed < 0.0 || !std::isfinite(posture_timeout_))
+    {
+      return fail("posture.gain, posture.max_speed must be finite and >= 0, posture.timeout finite");
+    }
+    posture_enabled_ = tp.posture.gain > 0.0 && tp.posture.max_speed > 0.0;
 
     const auto xyz = node.get_parameter("tool.xyz").as_double_array();
     const auto rpy = node.get_parameter("tool.rpy").as_double_array();
@@ -267,6 +281,7 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
   twist_in_.writeFromNonRT(Input<6>{});
   plane_in_.writeFromNonRT(Input<7>{});
   tool_in_.writeFromNonRT(Input<6>{});
+  posture_in_.writeFromNonRT(Input<diff_ik_core::kMaxJoints>{});
 
   pose_sub_ = node.create_subscription<geometry_msgs::msg::PoseStamped>(
     "~/reference_pose", rclcpp::SystemDefaultsQoS(),
@@ -318,13 +333,31 @@ controller_interface::CallbackReturn CartesianTrackingController::on_configure(
       tool_in_.writeFromNonRT(in);
     });
 
+  posture_sub_ = node.create_subscription<std_msgs::msg::Float64MultiArray>(
+    "~/posture_reference", rclcpp::SystemDefaultsQoS(),
+    [this](const std_msgs::msg::Float64MultiArray::SharedPtr m) {
+      if (m->data.size() != n_) {
+        RCLCPP_WARN(
+          get_node()->get_logger(), "posture_reference needs one position per joint (%zu values)", n_);
+        return;
+      }
+      Input<diff_ik_core::kMaxJoints> in;
+      std::copy(m->data.begin(), m->data.end(), in.v.begin());
+      if (!std::all_of(m->data.begin(), m->data.end(), [](double x) {return std::isfinite(x);})) {
+        RCLCPP_WARN(get_node()->get_logger(), "posture_reference is not finite, ignored");
+        return;
+      }
+      in.seq = ++posture_seq_;
+      posture_in_.writeFromNonRT(in);
+    });
+
   diag_pub_ = node.create_publisher<std_msgs::msg::Float64MultiArray>(
     "~/diagnostics", rclcpp::SystemDefaultsQoS());
   rt_diag_ = std::make_unique<realtime_tools::RealtimePublisher<std_msgs::msg::Float64MultiArray>>(
     diag_pub_);
-  rt_diag_->msg_.data.assign(6, kNaN);
-  rt_diag_->msg_.layout.dim.resize(6);
-  for (size_t i = 0; i < 6; ++i) {
+  rt_diag_->msg_.data.assign(kDiagSize, kNaN);
+  rt_diag_->msg_.layout.dim.resize(kDiagSize);
+  for (size_t i = 0; i < kDiagSize; ++i) {
     rt_diag_->msg_.layout.dim[i].label = kDiagLabels[i];
     rt_diag_->msg_.layout.dim[i].size = 1;
     rt_diag_->msg_.layout.dim[i].stride = 1;
@@ -368,6 +401,9 @@ controller_interface::CallbackReturn CartesianTrackingController::on_activate(
   seen_twist_ = twist_in_.readFromNonRT()->seq;
   seen_plane_ = plane_in_.readFromNonRT()->seq;
   seen_tool_ = tool_in_.readFromNonRT()->seq;
+  seen_posture_ = posture_in_.readFromNonRT()->seq;
+  have_posture_ = false;
+  tracker_->clearPostureTarget();
   have_pose_ = have_twist_ = have_plane_ = false;
   for (auto & c : command_interfaces_) {
     if (c.get_interface_name() == hardware_interface::HW_IF_VELOCITY) {
@@ -443,6 +479,25 @@ void CartesianTrackingController::applyToolOffset(const rclcpp::Time &)
   tracker_->setToolOffset(off);
 }
 
+void CartesianTrackingController::applyPosture(const rclcpp::Time & time)
+{
+  if (!posture_enabled_) {
+    return;
+  }
+  const auto * p = posture_in_.readFromRT();
+  if (p->seq != seen_posture_) {
+    seen_posture_ = p->seq;
+    posture_rx_ = time;
+    have_posture_ = true;
+  }
+  // no fresh target: no posture term (the task alone, as without this feature)
+  if (have_posture_ && (posture_timeout_ <= 0.0 || (time - posture_rx_).seconds() <= posture_timeout_)) {
+    tracker_->setPostureTarget(Eigen::Map<const Eigen::VectorXd>(p->v.data(), static_cast<Eigen::Index>(n_)));
+  } else {
+    tracker_->clearPostureTarget();
+  }
+}
+
 void CartesianTrackingController::hold(Status status, const Eigen::VectorXd & q, bool q_valid)
 {
   if (!holding_ && q_valid) {
@@ -479,6 +534,7 @@ void CartesianTrackingController::publishDiagnostics(
   d[3] = out ? out->sigma_min : kNaN;
   d[4] = out ? out->twist_scale : kNaN;
   d[5] = out ? out->joint_limit_margin : kNaN;
+  d[6] = out ? out->posture_error : kNaN;
   rt_diag_->unlockAndPublish();
 }
 
@@ -555,6 +611,7 @@ controller_interface::return_type CartesianTrackingController::update_and_write_
     }
   }
 
+  applyPosture(time);
   const auto out = tracker_->step(q_, jac_, flange, ref, plane);
   if (!out.ok()) {
     hold(Status::TrackerInvalid, q_, true);

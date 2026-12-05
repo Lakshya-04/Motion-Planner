@@ -18,5 +18,9 @@ cartesian_tracking_controller:
     max_angular_twist: 0.5
     feedback: {kp_linear: 2.0, kp_angular: 2.0, max_linear: 0.05, max_angular: 0.2}
     plane: {enabled: false, kp_distance: 2.0, kp_tilt: 2.0, max_linear: 0.02, max_angular: 0.1}
+    # Posture servo in the null space of the tracking task: the lift + arm redundancy is pulled towards the joint
+    # configuration that trajectory_reference_bridge publishes on ~/posture_reference (the plan's joints at the
+    # reference time), so the redundancy does not drift away from a collision-free plan. gain 0 turns it off.
+    posture: {gain: 0.5, max_speed: 0.1, timeout: 0.5}   # 1/s, norm of the joint velocity (rad/s, m/s), s
     reference_timeout: 0.5
     diagnostics_rate: 10.0

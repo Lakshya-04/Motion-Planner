@@ -63,6 +63,9 @@ if(BUILD_TESTING)
   ament_add_gtest(cartesian_tracker_test test/cartesian_tracker_test.cpp)
   target_link_libraries(cartesian_tracker_test ${PROJECT_NAME})
 
+  ament_add_gtest(posture_test test/posture_test.cpp)
+  target_link_libraries(posture_test ${PROJECT_NAME})
+
   find_package(ament_lint_auto QUIET)
   if(ament_lint_auto_FOUND)
     # No per-file copyright headers in this repo yet -- same skip as the neighbouring cores.

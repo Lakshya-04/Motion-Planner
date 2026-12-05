@@ -431,6 +431,80 @@ TEST(Gate, AbortsAtTheWallTimeCapWhenTheErrorStaysHigh)
   EXPECT_EQ(st.reference.twist.norm(), 0.0);
 }
 
+TEST(Stall, AbortsWhenTheGateStaysClosedAndTheErrorDoesNotShrink)
+{
+  BridgeConfig cfg = gatedConfig(100.0);
+  cfg.gate.stall_timeout = 20.0;
+  TrajectoryExecution ex(cfg);
+  std::string msg;
+  Tolerances tol;
+  tol.goal_time = 1.0;
+  const JointTrajectory tr = makeTrajectory();
+  ASSERT_EQ(ex.start(tr, tol, 0.0, msg), Code::None);
+  VectorXd q = tr.points[0].positions;
+  const TrackingError bad{0.5, 0.1};
+  Step st;
+  for (double now = 0.5; now <= 20.4; now += 0.5) {
+    st = ex.update(now, &q, &bad);
+    ASSERT_EQ(st.state, State::Running) << now;
+  }
+  st = ex.update(21.0, &q, &bad);   // gate closed since 0.5 s, 20.5 s without progress
+  EXPECT_EQ(st.state, State::Aborted);
+  EXPECT_EQ(st.code, Code::Stalled);
+  EXPECT_TRUE(st.terminal);
+  EXPECT_NE(st.message.find("stalled"), std::string::npos);
+}
+
+TEST(Stall, ProgressOrAnOpenGateKeepsTheGoalRunning)
+{
+  BridgeConfig cfg = gatedConfig(100.0);
+  cfg.gate.stall_timeout = 5.0;
+  TrajectoryExecution ex(cfg);
+  std::string msg;
+  Tolerances tol;
+  tol.goal_time = 1.0;
+  const JointTrajectory tr = makeTrajectory();
+  ASSERT_EQ(ex.start(tr, tol, 0.0, msg), Code::None);
+  VectorXd q = tr.points[0].positions;
+  // closed gate, but the error keeps falling by more than the progress threshold every second
+  double e = 0.9;
+  for (double now = 0.5; now < 12.0; now += 0.5) {
+    e -= 0.01;
+    const TrackingError t{e, 0.0};
+    ASSERT_EQ(ex.update(now, &q, &t).state, State::Running) << now;
+  }
+  // the gate reopens: the stall clock restarts
+  const TrackingError ok{0.0, 0.0};
+  ASSERT_EQ(ex.update(12.5, &q, &ok).state, State::Running);
+  const TrackingError bad{0.5, 0.0};
+  ASSERT_EQ(ex.update(14.0, &q, &bad).state, State::Running);
+  EXPECT_EQ(ex.update(18.0, &q, &bad).state, State::Running);   // 4 s closed
+  EXPECT_EQ(ex.update(19.5, &q, &bad).code, Code::Stalled);     // 5.5 s closed
+}
+
+TEST(Stall, OffWithoutTimeoutOrWithoutTracking)
+{
+  BridgeConfig cfg = gatedConfig(1000.0);
+  cfg.gate.stall_timeout = 0.0;
+  TrajectoryExecution ex(cfg);
+  std::string msg;
+  Tolerances tol;
+  tol.goal_time = 1.0;
+  const JointTrajectory tr = makeTrajectory();
+  ASSERT_EQ(ex.start(tr, tol, 0.0, msg), Code::None);
+  VectorXd q = tr.points[0].positions;
+  const TrackingError bad{0.5, 0.0};
+  for (double now = 1.0; now < 100.0; now += 1.0) {
+    ASSERT_EQ(ex.update(now, &q, &bad).state, State::Running);
+  }
+  cfg.gate.stall_timeout = 0.5;
+  TrajectoryExecution ex2(cfg);
+  ASSERT_EQ(ex2.start(tr, tol, 0.0, msg), Code::None);
+  for (double now = 0.1; now < 1.9; now += 0.1) {   // the 2 s trajectory is still running, ungated
+    ASSERT_EQ(ex2.update(now, &q, nullptr).state, State::Running);
+  }
+}
+
 TEST(Gate, StaleDiagnosticsMeansNoGating)
 {
   TrajectoryExecution ex(gatedConfig());

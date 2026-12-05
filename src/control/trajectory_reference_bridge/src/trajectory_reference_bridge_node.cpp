@@ -44,6 +44,9 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
   gate_.error_low = declare_parameter<double>("gate_error_low", 0.02);
   gate_.error_high = declare_parameter<double>("gate_error_high", 0.10);
   gate_.max_goal_wall_time_factor = declare_parameter<double>("max_goal_wall_time_factor", 4.0);
+  gate_.stall_timeout = declare_parameter<double>("stall_timeout", 20.0);
+  gate_.stall_min_progress = declare_parameter<double>("stall_min_progress", 0.005);
+  publish_posture_ = declare_parameter<bool>("posture_reference_enabled", true);
   diagnostics_timeout_ = declare_parameter<double>("diagnostics_timeout", 0.5);
   // The manager sets this on its controller node (setAdmittanceEngaged) around contact strokes. There is no
   // admittance here: the value is accepted so the call succeeds and nothing else happens.
@@ -82,6 +85,8 @@ TrajectoryReferenceBridgeNode::TrajectoryReferenceBridgeNode()
     absolute(controller, "reference_pose"), rclcpp::SystemDefaultsQoS());
   twist_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(
     absolute(controller, "reference_twist"), rclcpp::SystemDefaultsQoS());
+  posture_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>(
+    absolute(controller, "posture_reference"), rclcpp::SystemDefaultsQoS());
   js_sub_ = create_subscription<sensor_msgs::msg::JointState>(
     "joint_states", rclcpp::SensorDataQoS(),
     [this](const sensor_msgs::msg::JointState::SharedPtr m) {onJointState(m);});
@@ -277,6 +282,14 @@ void TrajectoryReferenceBridgeNode::publishReference(const Reference & ref)
   pose_pub_->publish(p);
 }
 
+void TrajectoryReferenceBridgeNode::publishPosture(const Eigen::VectorXd & q_planned)
+{
+  if (!publish_posture_ || q_planned.size() != static_cast<Eigen::Index>(joints_.size())) {return;}
+  std_msgs::msg::Float64MultiArray m;
+  m.data.assign(q_planned.data(), q_planned.data() + q_planned.size());
+  posture_pub_->publish(m);
+}
+
 void TrajectoryReferenceBridgeNode::finishGoal(const Step & step)
 {
   if (step.has_reference) {publishReference(step.reference);}
@@ -292,7 +305,7 @@ void TrajectoryReferenceBridgeNode::finishGoal(const Step & step)
       active_->canceled(res);
       break;
     default:
-      res->error_code = step.code == Code::PathToleranceViolated ? FollowJointTrajectory::Result::PATH_TOLERANCE_VIOLATED :
+      res->error_code = (step.code == Code::PathToleranceViolated || step.code == Code::Stalled) ? FollowJointTrajectory::Result::PATH_TOLERANCE_VIOLATED :
         step.code == Code::GoalToleranceViolated ? FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED :
         step.code == Code::InvalidJoints ? FollowJointTrajectory::Result::INVALID_JOINTS :
         FollowJointTrajectory::Result::INVALID_GOAL;
@@ -313,7 +326,10 @@ void TrajectoryReferenceBridgeNode::onTimer()
     return;
   }
   const Step step = exec_->update(now, q, trackingError(now));
-  if (!step.terminal && step.has_reference) {publishReference(step.reference);}
+  if (!step.terminal && step.has_reference) {
+    publishReference(step.reference);
+    publishPosture(step.desired);
+  }
   if (step.state == State::Running) {
     auto fb = std::make_shared<FollowJointTrajectory::Feedback>();
     fb->joint_names = joints_;

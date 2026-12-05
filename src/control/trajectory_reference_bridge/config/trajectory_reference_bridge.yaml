@@ -29,4 +29,11 @@ trajectory_reference_bridge:
     gate_error_low: 0.02           # m and rad: at or below this error the clock runs at full rate
     gate_error_high: 0.10          # m and rad: at or above this error the clock stops (the worse of the two decides)
     max_goal_wall_time_factor: 4.0   # abort after this factor times (trajectory duration + goal time) of wall time; 0 = off
+    # No-progress abort: the goal ends early (PATH_TOLERANCE_VIOLATED, "arm stalled ...") when the gate has been closed
+    # for stall_timeout seconds and the tracking error (m + rad) has not fallen by stall_min_progress in that time.
+    stall_timeout: 20.0            # s, 0 = off (then only the wall time cap ends a stuck goal)
+    stall_min_progress: 0.005      # m + rad
+    # The planned joint configuration at the reference time goes to /<controller_name>/posture_reference
+    # (Float64MultiArray, joints in the order above) so the controller can keep the redundancy near the plan.
+    posture_reference_enabled: true
     diagnostics_timeout: 0.5       # s, an older diagnostics message counts as missing
