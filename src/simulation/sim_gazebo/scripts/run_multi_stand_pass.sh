@@ -55,6 +55,10 @@
 #                                  With realism: MULTI_STAND_LAUNCH_ARGS="odom_realism:=typical depth_realism:=typical" (docs/sim_realism.md)
 #   STAND_MAP                      a built reachability map (skips the build, which takes a few minutes)
 #   GZ_PASS_JOINT_LOG=1            joint positions (/joint_states, ~10 Hz) to OUT/joint_track.csv
+#   MULTI_STAND_FILM=1             headless time-lapse film: a static world camera (rgb_camera_frame:=world, GZ_PASS_CAMERA_POSE overrides the
+#                                  default overview pose, GZ_PASS_FILM_SIZE "960 540", GZ_PASS_FILM_EVERY 2 sim s per frame) -> OUT/run_film.frames/*.png
+#                                  + OUT/run_film.json; on a host with ffmpeg: film_encode.py OUT/run_film.json --out run.mp4 --gif run.gif
+#                                  (docs/sim_gazebo.md "Filming a run"). Off by default.
 #   GZ_PASS_STILLS=N               colour camera on, N PNG stills into OUT/stills, one every GZ_PASS_STILLS_EVERY s
 # Needs a sourced ROS environment with sim_gazebo, reachability, stand_navigator, ft_conditioner,
 # compliant_trajectory_controller, ft_bridge_hardware, coverage_planner, manipulation_manager, coverage_task_msgs and
@@ -89,6 +93,11 @@ GZ_PROFILE=${STAND_PROFILE:-ur10e_telescopic}
 
 export GZ_POSITION_GAIN=${GZ_POSITION_GAIN-2.0}
 gz_init "${MULTI_STAND_OUT:-/tmp/multi_stand_pass}"
+if [ "${MULTI_STAND_FILM:-0}" = 1 ]; then
+  export GZ_PASS_FILM=1 GZ_PASS_CAMERA_FRAME=world
+  # overview: 2.6 m behind and 1.8 m to the right of the spawn point, 2 m up, looking at the middle of the wall patch
+  export GZ_PASS_CAMERA_POSE="${GZ_PASS_CAMERA_POSE:--2.6 -1.8 2.0 0 0.18 0.62}"
+fi
 trap gz_stop_all EXIT
 
 [ "${MULTI_STAND_SCENARIO:-}" ] && { echo "MULTI_STAND_SCENARIO (make_scenario_scene.py) is MuJoCo only; the Gazebo world wall is built from the smoke scene (see MULTI_STAND_PATCH_Z)"; exit 2; }
@@ -221,6 +230,7 @@ python3 "$PKG/lib/sim_gazebo/record_run.py" --record "$REC" --timeout 3600 --fra
 REC_PID=$!
 sleep 40   # gz, controllers and move_group up
 gz_stills
+gz_film
 
 # 3. the wall into MoveIt's scene (world frame; TF places it relative to base_footprint)
 gz_world_model "$SCENE_PCD" odom "$OUT/data/walls.pcd"

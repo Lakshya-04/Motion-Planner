@@ -11,6 +11,8 @@
 #   gz_world_model pcd frame  start world_model_loader_node for the cloud (pid in WM)
 #   gz_sim_args        the launch arguments every pass shares (profile, JTAC position only, conditioner, MoveIt);
 #                      GZ_POSITION_GAIN adds position_gain:= (gz_ros2_control joint loop, 1/s; unset = plugin default 0.1)
+#   gz_film            GZ_PASS_FILM=1: also start film_record.py (time-lapse frames OUT/run_film.frames + run_film.json, one every
+#                      GZ_PASS_FILM_EVERY sim s, default 2); the camera is a static world camera (see run_multi_stand_pass.sh)
 #   gz_stills          GZ_PASS_STILLS=N: also start capture_still.py (N PNGs, one every GZ_PASS_STILLS_EVERY s, default 25)
 # The UR meshes (visual and collision) are on by default; GZ_PASS_MESHES=0 turns them off (arm_meshes:=false, the old no-arm-geometry physics).
 # GZ_PASS_STILLS makes gz_sim_args add rgb_camera:=true (the camera pose is GZ_PASS_CAMERA_POSE, "x y z roll pitch yaw"
@@ -33,6 +35,7 @@ gz_start() {
 
 gz_stop_all() {
   [ -n "${REC_PID:-}" ] && kill -INT "$REC_PID" 2>/dev/null && wait "$REC_PID" 2>/dev/null
+  [ -n "${FILM_PID:-}" ] && kill -INT "$FILM_PID" 2>/dev/null && wait "$FILM_PID" 2>/dev/null
   [ -n "${STILL_PID:-}" ] && kill -INT "$STILL_PID" 2>/dev/null && wait "$STILL_PID" 2>/dev/null
   for p in "${PIDS[@]}"; do kill -INT -- "-$p" 2>/dev/null; done
   sleep 3
@@ -46,7 +49,8 @@ gz_sim_args() {
   local a="profile:=${GZ_PROFILE:-ur10e_telescopic} controller:=jtac jtac_position_only:=true ft_conditioner:=true payload_mass_kg:=0.8 move_group:=true gui:=false"
   [ "${GZ_PASS_MESHES:-1}" = 0 ] && a="$a arm_meshes:=false"
   [ -n "${GZ_POSITION_GAIN:-}" ] && a="$a position_gain:=$GZ_POSITION_GAIN"
-  if [ -n "${GZ_PASS_STILLS:-}" ]; then
+  if [ -n "${GZ_PASS_STILLS:-}" ] || [ "${GZ_PASS_FILM:-0}" = 1 ]; then
+    [ "${GZ_PASS_FILM:-0}" = 1 ] && a="$a rgb_camera_size:='${GZ_PASS_FILM_SIZE:-960 540}' rgb_camera_rate_hz:=${GZ_PASS_FILM_RATE_HZ:-2.0}"
     a="$a rgb_camera:=true rgb_camera_frame:=${GZ_PASS_CAMERA_FRAME:-base} rgb_camera_pose:='${GZ_PASS_CAMERA_POSE:-0.0 -2.4 1.6 0 0.11 1.38}'"
   fi
   echo "$a"
@@ -100,4 +104,10 @@ gz_stills() {
   python3 "$PKG/lib/sim_gazebo/capture_still.py" "${GZ_PASS_STILLS_DIR:-$OUT/stills}" --count "$GZ_PASS_STILLS" \
     --every "${GZ_PASS_STILLS_EVERY:-25}" --prefix "${GZ_PASS_STILLS_PREFIX:-still}" > "$OUT/stills.log" 2>&1 &
   STILL_PID=$!
+}
+
+gz_film() {
+  [ "${GZ_PASS_FILM:-0}" = 1 ] || return 0
+  python3 "$PKG/lib/sim_gazebo/film_record.py" "$OUT/run_film" --every "${GZ_PASS_FILM_EVERY:-2.0}" > "$OUT/film.log" 2>&1 &
+  FILM_PID=$!
 }
