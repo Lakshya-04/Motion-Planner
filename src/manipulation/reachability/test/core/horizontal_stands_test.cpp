@@ -291,3 +291,43 @@ TEST(HorizontalStands, ABaseThatCannotStrafeIsNotChargedATurnToAYawItDoesNotNeed
   EXPECT_NEAR(p.plan.total_travel_s, p.plan.stands[0].travel_s, 1e-12);
   EXPECT_NEAR(travelTime(base, from, to), p.plan.stands[0].travel_s, 1e-9);   // the reported yaw is the arrival yaw
 }
+
+TEST(HorizontalStands, FootprintKeepsStandsInsideTheRoomAndOffTheWalls)
+{
+  // A ceiling patch against the wall x = 0 of a room x in [0, 4], y in [0, 3]: without a footprint the
+  // best stand may sit outside the room; with it every stand is at least radius + clearance inside.
+  const auto t = patch(0.0, 3.8, 0.1, 2.9, 0.4, 2.2, true);
+  auto r = request(t);
+  StandFootprint f;
+  f.radius = 0.35;
+  f.clearance = 0.1;
+  f.keep_in = {{0, 0}, {4, 0}, {4, 3}, {0, 3}};
+  f.keep_out = {{1.8, 2.2, 1.3, 1.7}};   // a column in the middle
+  r.footprint = f;
+  const auto p = planHorizontalStands(sharedMap(), r);
+  ASSERT_FALSE(p.plan.stands.empty());
+  for (const auto & s : p.plan.stands) {
+    const double x = s.stand.arm_xy.x(), y = s.stand.arm_xy.y();
+    EXPECT_GE(x, 0.45 - 1e-9); EXPECT_LE(x, 3.55 + 1e-9);
+    EXPECT_GE(y, 0.45 - 1e-9); EXPECT_LE(y, 2.55 + 1e-9);
+    EXPECT_TRUE(f.allows(x, y));
+  }
+  EXPECT_FALSE(f.allows(2.0, 1.5));    // inside the keep-out box
+  EXPECT_FALSE(f.allows(2.0, 1.0));    // 0.3 m from the box, under radius + clearance
+  EXPECT_TRUE(f.allows(2.0, 0.8));
+  EXPECT_FALSE(f.allows(0.3, 1.5));    // too close to the wall
+  EXPECT_FALSE(f.allows(-1.0, 1.5));   // outside
+}
+
+TEST(HorizontalStands, FootprintThatLeavesNoStationReportsTheTargetsUnreachable)
+{
+  const auto t = patch(-0.2, 0.2, -0.2, 0.2, 0.2, 2.2, true);
+  auto r = request(t);
+  StandFootprint f;
+  f.radius = 5.0;
+  f.keep_in = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+  r.footprint = f;
+  const auto p = planHorizontalStands(sharedMap(), r);
+  EXPECT_TRUE(p.plan.stands.empty());
+  EXPECT_EQ(p.plan.unreachable.size(), t.size());
+}
