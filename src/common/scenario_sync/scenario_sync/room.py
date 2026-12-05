@@ -38,7 +38,7 @@ import sys
 
 import numpy as np
 
-from .check_sync import FAIL, PASS, SKIP, WARN, Check, render, verdict
+from .check_sync import FAIL, PASS, SKIP, Check, render, verdict
 from .scenario_gen import _r, _write_json, find_repo, load_module
 
 KEYS = {'name', 'frame_id', 'length', 'width', 'height', 'thickness', 'center', 'floor'}
