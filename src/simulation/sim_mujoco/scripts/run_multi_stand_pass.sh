@@ -367,10 +367,12 @@ if [ -f "$REC" ]; then
 fi
 # measured collisions (docs/collision_scorer.md): added to verify_result.json when there is one; any collision over
 # MULTI_STAND_MAX_COLLISIONS (default 0) fails the pass. Run it again after the sim exits for the step counts.
-python3 "$PKG/lib/sim_mujoco/collision_score.py" "$OUT" --max-collisions "${MULTI_STAND_MAX_COLLISIONS:-0}" --merge-verify
+python3 "$PKG/lib/sim_mujoco/collision_score.py" "$OUT" --max-collisions "${MULTI_STAND_MAX_COLLISIONS:-0}" \
+    --target-regex "${MULTI_STAND_TARGET_REGEX:-^wall_0}" --merge-verify
 CS=$?
 echo "collision score exit code $CS"
-[ $CS -eq 1 ] && [ $SC -eq 0 ] && SC=1
+# 1: over the limit, 3: not verified (docs/collision_scorer.md)
+[ $CS -ne 0 ] && [ $CS -ne 2 ] && [ $SC -eq 0 ] && SC=1
 summary_line
 [ $RC -ne 0 ] && exit $RC
 exit $SC

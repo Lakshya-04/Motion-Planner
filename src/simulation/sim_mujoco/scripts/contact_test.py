@@ -108,6 +108,8 @@ class ContactTest(Smoke):
             if self.record:
                 self.truth_by_stamp[self._stamp(m)] = self._w(m)
             if pos is not None:
+                if not self.run_rows:
+                    self.wall_start = time.time()  # wall clock of t = 0 in the recording (collision_score.py)
                 self.run_rows.append((self._stamp(m) * 1e-9, *pos, abs(self._w(m)[2]), self.valve))
 
     def write_recording(self, path, wall_x, wall_range_y, wall_range_z, obstacles=None):
@@ -117,6 +119,9 @@ class ContactTest(Smoke):
         with self.lock:
             rows = list(self.run_rows)
         t0 = rows[0][0] if rows else 0.0
+        if rows and getattr(self, 'wall_start', None):
+            with open(path + '.start.json', 'w') as f:
+                json.dump({'wall_start': self.wall_start}, f)
         with open(path, 'w') as f:
             f.write('t,x,y,z,force,active,tilt_deg\n')
             for t, x, y, z, tilt, fz, valve in rows:
