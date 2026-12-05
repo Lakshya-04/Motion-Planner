@@ -1035,6 +1035,8 @@ revolute joints are excluded), so such contacts exist physically but nothing rep
 obstacle). The tool on the wall is the intended contact and is not listed. On shutdown the sim logs
 `UNEXPECTED_CONTACT_SUMMARY` with steps and deepest penetration per pair (`none` if clean). Check a run with
 `grep UNEXPECTED_CONTACT <out>/sim_launch.log`. Unit-tested on two small models; not yet read from a full pass.
+The tool against a world geom is logged as `TOOL_CONTACT t=..` and `TOOL_CONTACT_SUMMARY`. `scripts/collision_score.py`
+turns these into a collision count (`docs/collision_scorer.md`).
 
 ### Scenario set (obstacles on the wall)
 

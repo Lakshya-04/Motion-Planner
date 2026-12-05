@@ -35,6 +35,8 @@
 #                                  sim launch and starts trajectory_reference_bridge and points the manager's controller_name at it (MULTI_STAND_FOLLOW_ACTION overrides the action name); no force regulation; opt-in, not run in a simulator
 #   MULTI_STAND_LAUNCH_ARGS        more arguments of the sim launch; MULTI_STAND_OUT the output directory (default /tmp/multi_stand_pass)
 #   MULTI_STAND_SCORE_ARGS         extra score_run arguments
+#   MULTI_STAND_MAX_COLLISIONS     collisions allowed by collision_score.py before the pass fails (default 0)
+#   MULTI_STAND_TARGET_REGEX       surface the tool may touch in a stage whose label names no room face (default ^wall_0)
 #   MULTI_STAND_DOCK_SEED='[...]'  seed of the dock IK (manager `dock_seed_joint_state`, lift first); the default is a UR10e-on-lift configuration
 #   MULTI_STAND_DOCK_IK_SEEDED=true  seed the dock IK with MULTI_STAND_DOCK_SEED (manager `dock_ik_seeded`, default false here)
 #   MULTI_STAND_SETTLE_TIMEOUT=90  wait_arm_settled.py timeout in s at every stand arrival; MULTI_STAND_TCP_SETTLE=4.0 the manager's
@@ -275,6 +277,19 @@ if [ -f "$REC" ]; then
     --band 1.5 --swath ${MULTI_STAND_SWATH:-0.14} --min-coverage "${MULTI_STAND_MIN_COVERAGE:-0.9}" ${MULTI_STAND_SCORE_ARGS:-}
   SC=$?
   echo "score exit code $SC"
+fi
+# measured collisions (docs/collision_scorer.md): the tool's contacts only, Gazebo has no arm-link contact log; any
+# collision over MULTI_STAND_MAX_COLLISIONS (default 0) fails the pass
+CS_PY=$(ros2 pkg prefix sim_mujoco 2>/dev/null)/lib/sim_mujoco/collision_score.py
+if [ -f "$CS_PY" ]; then
+  python3 "$CS_PY" "$OUT" --max-collisions "${MULTI_STAND_MAX_COLLISIONS:-0}" \
+    --target-regex "${MULTI_STAND_TARGET_REGEX:-^wall_0}" --merge-verify
+  CS=$?
+  echo "collision score exit code $CS"
+  # 1: over the limit, 3: not verified (docs/collision_scorer.md)
+  [ $CS -ne 0 ] && [ $CS -ne 2 ] && [ $SC -eq 0 ] && SC=1
+else
+  echo "collision score skipped: sim_mujoco is not installed (collision_score.py)"
 fi
 summary_line
 [ $RC -ne 0 ] && exit $RC
