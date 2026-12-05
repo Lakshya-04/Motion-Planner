@@ -779,13 +779,14 @@ stage 2 (tool pointing up, horizontal-plane stands, arm reach to a 2.6 m ceiling
 
 ```bash
 ROOM_PASS_REPO=$PWD ROOM_PASS_OUT=/tmp/room_pass GZ_POSITION_GAIN=2.0 \
-  ROOM_PASS_Z_BAND="0.4,2.2" ROS_DOMAIN_ID=191 \
+  ROS_DOMAIN_ID=191 \
   src/simulation/sim_gazebo/scripts/run_room_pass.sh        # or ros2 run sim_gazebo run_room_pass.sh
 ```
 
-`ROOM_PASS_REPO` is the source checkout (the room generators read `sim_gazebo/wall_world.py` from it); without `ROOM_PASS_Z_BAND` the whole
-wall height (0 to 2.6 m) is planned, which is the goal and also the least likely to be reachable at its ends: use the band above for a first
-shakedown. The header of the script lists every knob; the arm, dock and speed knobs are those of `run_multi_stand_pass.sh`
+`ROOM_PASS_REPO` is the source checkout (the room generators read `sim_gazebo/wall_world.py` from it). The default height band is 0.3 m to
+(room height - 0.3 m): with the default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift) `room_plan_tool` finds no stand for the full
+0 to 2.6 m wall (checked offline: every wall reported not planned), so a full-height request stops the pass; `ROOM_PASS_Z_BAND` changes the band, and the
+coverage figures are relative to it. The header of the script lists every knob; the arm, dock and speed knobs are those of `run_multi_stand_pass.sh`
 (`MULTI_STAND_*`). The flow:
 
 1. `scenario_sync.room_gz gen` writes the room (default 4 x 3 x 2.6 m, centred on the origin: `docs/scenario_sync.md`): `room_walls.sdf`

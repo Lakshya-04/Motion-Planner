@@ -24,8 +24,9 @@
 #   ROOM_PASS_REPO=<repo checkout>   the source tree with src/simulation/*/wall_world.py (needed by room.sdf generation unless
 #                                    SCENARIO_SYNC_REPO is set); also makes scenario_sync importable when it is not installed
 #   ROOM_PASS_PAD=0.065              the tcp plane lies this far behind the physical face (the tool tip ends 6.5 cm short of the tcp)
-#   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0,<room height>: the whole wall; the lowest and highest strokes are
-#                                    the least likely to be reachable, a first shakedown can use "0.4,2.2")
+#   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.3,<room height - 0.3>). The whole wall height does not plan with the
+#                                    default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift): the planner finds no stand for the lowest and
+#                                    highest strokes, reports the face as not planned, and the pass stops
 #   ROOM_PASS_FOOTPRINT=0.35         base footprint radius for the stand planner; ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
 #   ROOM_PASS_CORNERS=0              1 (default) = corner stands serve the end columns of two walls; 0 = each wall takes its own
 #   ROOM_PASS_ALLOW_PARTIAL=1        run even when the plan does not cover every face (the accounts say which); default stops
@@ -69,7 +70,7 @@ RC=$?
 [ $RC -ne 0 ] && { cat "$OUT/room_gen.log"; exit 2; }
 [ -f "$ROOM_DIR/room_walls.sdf" ] || { echo "no room_walls.sdf generated: set ROOM_PASS_REPO to the source checkout (see $OUT/room_gen.log)"; exit 2; }
 ROOM_H=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['room']['height'])" "$ROOM_DIR/room_manifest.json") || exit 2
-Z_BAND=${ROOM_PASS_Z_BAND:-0.0,$ROOM_H}
+Z_BAND=${ROOM_PASS_Z_BAND:-0.3,$(python3 -c "print(round($ROOM_H - 0.3, 3))")}
 Z_LO=${Z_BAND%%,*}; Z_HI=${Z_BAND##*,}
 # the band clip makes the plan's z range; the manager keeps the same limits
 python3 - "$Z_LO" "$Z_HI" "$ROOM_H" <<'PY' || exit 2
