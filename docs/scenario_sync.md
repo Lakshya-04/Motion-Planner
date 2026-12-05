@@ -198,3 +198,48 @@ make_scenario_scene.py reports {"MODE": "multi", "DX": 0.0, "DY": 0.3, "WIDTH": 
 | sim_mujoco run_*pass | plane | WARN | 0.980 m (+ MULTI_STAND_WALL_DX) |
 | sim_gazebo smoke_wall_scene.json | plane | FAIL | x = 2.000 m in frame map (not used as is by any pass) |
 
+
+## Enclosed room scenario (`scenario_sync.room`)
+
+Status: python only, tested on the host with pytest; no Gazebo, MuJoCo, planner or RViz was run on the generated files. The
+project goal is full coverage and no collisions inside a closed room, so the single wall of `scenario.yaml` is not enough:
+`room.py` describes a room once and generates both simulators' worlds and the planning scene from that description.
+
+A room is an axis-aligned box (`length` x, `width` y, `height` z, `thickness` of the wall boxes, `center` x/y, optional
+`floor`, defaults 4.0 x 3.0 x 2.6 m, 0.1 m, floor off; `examples/room_default.yaml`). Each face is one planar patch with the
+`SurfacePatch` conventions, the tool working from the inside: wall normals point into the room, the ceiling normal is -z, the
+floor +z, `u x v = normal`; walls use `u = normal x up` and `v` down from the top edge (the `wall_scene.json` convention).
+
+| id | face | kind | normal | u | v |
+|---|---|---|---|---|---|
+| 0 | east (x max) | wall | -x | +y | -z |
+| 1 | north (y max) | wall | -y | -x | -z |
+| 2 | west (x min) | wall | +x | -y | -z |
+| 3 | south (y min) | wall | +y | +x | -z |
+| 4 | ceiling | ceiling | -z | +x | -y |
+| 5 | floor (optional) | floor | +z | +x | +y |
+
+```bash
+cd src/common/scenario_sync
+python3 -m scenario_sync.room gen examples/room_default.yaml /tmp/room      # --step 0.05 cloud spacing
+python3 -m scenario_sync.room check examples/room_default.yaml /tmp/room    # exit 1 on a FAIL
+```
+
+| File | Consumer |
+|---|---|
+| `room_scene.json` | `wall_scene.json` with one wall per face (extra keys `name`, `kind`); the planner's input per patch |
+| `room_scene.yaml` | scene_model `objects:` boxes (`contact_surface`): collision objects for the planning scene |
+| `room_walls.pcd` | `x y z label` cloud, label = face id, every face sampled; planning-scene cloud / observed mask |
+| `room.sdf` | Gazebo world: closed, no door, each face a static box (collision + visual) behind its plane, run through `sim_gazebo/wall_world.py` |
+| `room_world.xml` | MuJoCo `<worldbody>` fragment, the same boxes through `sim_mujoco/wall_world.py` (include it in a scene; it has no floor unless `floor: true`, add the scene's own) |
+
+The faces are the inner surfaces: the boxes extend `thickness` outward, so the inside dimensions are exactly the spec. Without
+a floor face the Gazebo ground plane is the floor. `check` reads the generated files back and compares each with the spec
+(normal into the room, plane position, extents, thickness, SDF vs MJCF boxes, visual = collision, point cloud lying on its face
+and covering it with no gap over 1.5 steps) and ray-casts 400+ directions from the room centre against the SDF and MJCF boxes
+to confirm the room is closed. Tests: `test/test_room.py`, which also moves a wall, drops the ceiling and punches a hole in
+the cloud to confirm the checks fail.
+
+Not done: doors, windows or obstacles in the room (the single-wall `obstacles` schema is not extended), spawn pose of the
+robot inside the room (the world origin is the room centre by default, set `center` to move the room), the C++ loader reading
+`room_scene.json` with ceiling or floor entries (the manager side is other work), and any live run.

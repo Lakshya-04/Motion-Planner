@@ -73,6 +73,33 @@ private:
   double onset_;
 };
 
+/// Posture servo: ascent = gain * w_i * (target_i - q_i) (the shortest angular difference, in (-pi, pi], for joints
+/// flagged continuous, so a joint whose angle wrapped is not pulled the long way round), its norm limited to max_speed (joint units / s). Zero
+/// until a target is set. The target is set from the control loop between steps (no allocation, not thread safe);
+/// the limits are not used. Projected into the null space like any other cost, so it does not disturb the task.
+class JointPostureCost : public NullSpaceCost
+{
+public:
+  JointPostureCost(
+    double gain, double max_speed, Eigen::VectorXd weights = Eigen::VectorXd(),
+    std::vector<bool> continuous = {});
+  /// Copies `target`; a target larger than kMaxJoints or with a non-finite entry clears it.
+  void setTarget(const JointRef & target);
+  void clearTarget();
+  bool active() const {return active_;}
+  /// target - q (zeros without a target or with a size mismatch).
+  JointVector error(const JointRef & q) const;
+  JointVector ascent(
+    const JointRef & q, const JointRef & lower, const JointRef & upper) const override;
+private:
+  double gain_;
+  double max_speed_;
+  Eigen::VectorXd weights_;   ///< empty = all 1
+  std::vector<bool> continuous_;   ///< empty = none wraps
+  JointVector target_;
+  bool active_ = false;
+};
+
 struct NullSpaceTerm
 {
   std::shared_ptr<const NullSpaceCost> cost;
