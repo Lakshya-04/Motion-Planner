@@ -38,6 +38,7 @@ PACKAGES = {
     "coverage_planner": "src/perception/coverage_planner",
     "wall_detector": "src/perception/wall_detector",
     "safety_monitor": "src/control/safety_monitor",
+    "joint_impedance_controller": "src/control/joint_impedance_controller",
 }
 CODE_DIRS = ("src", "include", "apps")
 CODE_EXT = (".cpp", ".hpp", ".h", ".cc")
@@ -47,6 +48,8 @@ ALLOWLIST = os.path.join(os.path.dirname(__file__), "check_params_allowlist.txt"
 
 # declare_parameter / declare_parameter<T> / declare_parameter<std::vector<double>>(  first-argument...
 DECL = re.compile(r"\bdeclare_parameters?\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\(\s*([^,)]*)", re.S)
+# the controllers' helper declareIfMissing(node, "name", default): the name is the second argument
+DECL_IF_MISSING = re.compile(r"\bdeclareIfMissing\s*\(\s*[^,()]*,\s*(\"[^\"]+\")", re.S)
 LITERAL = re.compile(r'^\s*["\']([^"\']+)["\']\s*$')
 
 
@@ -84,6 +87,8 @@ def declared(pkg_dir):
                     names.setdefault(lit.group(1), rel)
                 else:
                     dynamic.append((rel, " ".join(arg.split())))
+            for m in DECL_IF_MISSING.finditer(text):
+                names.setdefault(m.group(1).strip('"'), os.path.relpath(path, ROOT))
     return names, dynamic
 
 

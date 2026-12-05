@@ -4,6 +4,7 @@
   ros2 launch sim_gazebo sim.launch.py gui:=true                         # gz GUI (needs a display)
   ros2 launch sim_gazebo sim.launch.py controller:=jtac                  # compliant JTAC controller
   ros2 launch sim_gazebo sim.launch.py arm_controller:=cartesian_tracking  # opt-in cartesian_tracking_controller
+  ros2 launch sim_gazebo sim.launch.py arm_controller:=joint_impedance     # opt-in effort commands (never run in gz yet)
   ros2 launch sim_gazebo sim.launch.py wall_scene:=/path/wall_scene.json wall_id:=0 standoff:=0.9
   ros2 launch sim_gazebo sim.launch.py profile:=ur10e_telescopic
   ros2 launch sim_gazebo sim.launch.py base_motion:=true                 # planar base on /cmd_vel, /odom, TF odom -> base_footprint
@@ -67,7 +68,8 @@ WORLD_CAMERA_MODEL = '''  <model name="rgb_camera_world">
   </model>
 '''
 CONTROLLER_NAMES = {'jtc': 'joint_trajectory_controller', 'jtac': 'combined_arm_lift_controller',
-                    'cartesian_tracking': 'cartesian_tracking_controller'}
+                    'cartesian_tracking': 'cartesian_tracking_controller',
+                    'joint_impedance': 'joint_impedance_controller'}
 
 
 def _write_yaml(data, prefix):
@@ -125,6 +127,16 @@ def _cartesian_tracking_params(profile, joints):
     return prof.cartesian_tracking_overrides(cfg, joints, profile)
 
 
+def _joint_impedance_params(profile, robot_description):
+    """joint_impedance_controller's own yaml with this robot's arm joints, effort limits and chain (opt-in)."""
+    cfg_path = os.path.join(get_package_share_directory('joint_impedance_controller'),
+                            'config', 'joint_impedance_controller.yaml')
+    with open(cfg_path) as f:
+        cfg = yaml.safe_load(f)
+    arm = prof.arm_joints(profile)
+    return prof.joint_impedance_overrides(cfg, arm, prof.joint_effort_limits(robot_description, arm), profile)
+
+
 def _bridge_node(ct_params, robot_description):
     """trajectory_reference_bridge with the controller's chain and tool offset: serves the manager's
     follow_joint_trajectory action and feeds the controller's reference topics (opt-in, no force regulation)."""
@@ -164,6 +176,10 @@ def _launch(context):
         mappings['gz_extra_params'] = _write_yaml(
             {'gz_ros_control': {'ros__parameters': {'position_proportional_gain': float(lc('position_gain'))}}},
             'sim_gz_gain_')
+    arm_sel = lc('arm_controller') or lc('controller')
+    if arm_sel == 'joint_impedance':
+        # the arm joints take an effort command interface instead of position and velocity (the lift keeps its own)
+        mappings['gz_arm_effort'] = 'true'
     base_select = None
     if lc('base_controller'):
         # ros2_control drive controller picked from the profile's base (docs/sim_gazebo.md, sim_gazebo/base_drive.py);
@@ -365,11 +381,13 @@ def _launch(context):
     # arm_controller:=cartesian_tracking is the opt-in alternative; empty keeps `controller` as before
     arm = lc('arm_controller') or lc('controller')
     if arm not in ('none', *CONTROLLER_NAMES):
-        raise ValueError(f'arm_controller:={arm}: use jtac or cartesian_tracking (or empty to use controller:=)')
+        raise ValueError(f'arm_controller:={arm}: use jtac, cartesian_tracking or joint_impedance '
+                         '(or empty to use controller:=)')
     if arm != 'none':
         name = CONTROLLER_NAMES[arm]
         params = (_jtc_params(joints) if arm == 'jtc'
                   else _cartesian_tracking_params(profile, joints) if arm == 'cartesian_tracking'
+                  else _joint_impedance_params(profile, robot_description) if arm == 'joint_impedance'
                   else _jtac_params(profile, joints, robot_description, conditioned,
                                     float(lc('ft_filter')), lc('jtac_position_only') == 'true'))
         jsb = _spawner('joint_state_broadcaster')
@@ -423,7 +441,10 @@ def generate_launch_description():
                               description='empty = controller:= decides (unchanged). jtac = controller:=jtac. '
                                           'cartesian_tracking = cartesian_tracking_controller (velocity commands, '
                                           'reference_pose topic; starts trajectory_reference_bridge, which serves the '
-                                          'follow_joint_trajectory action, no force regulation), opt-in'),
+                                          'follow_joint_trajectory action, no force regulation), opt-in. '
+                                          'joint_impedance = joint_impedance_controller: the arm joints get an effort '
+                                          'command interface only (the lift keeps position and velocity and has no '
+                                          'controller), no bias, so the arm sags under gravity; opt-in, never run'),
         DeclareLaunchArgument('ft_conditioner', default_value='false',
                               description='true: start ft_conditioner (raw wrench -> tcp contact wrench) and '
                                           'point JTAC at the ft_conditioned_bridge sensor ft_sensor_tcp'),

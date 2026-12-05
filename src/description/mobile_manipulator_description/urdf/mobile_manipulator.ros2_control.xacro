@@ -32,15 +32,18 @@
      A real or simulated backend replaces this one block, nothing else changes.
      The mimic lift stages are not commanded: robot_state_publisher resolves them. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="gz_arm_effort" default="false"/>
   <xacro:include filename="$(find mobile_manipulator_description)/urdf/arm_joint_names.xacro"/>
   <xacro:if value="${'$(arg hardware)' == 'gazebo'}">
     <xacro:include filename="$(find sim_gazebo)/urdf/gazebo_tags.xacro"/>
   </xacro:if>
 
-  <xacro:macro name="position_joint" params="name initial velocity_command:=false effort_state:=false">
+  <xacro:macro name="position_joint" params="name initial velocity_command:=false effort_state:=false effort_command:=false">
     <joint name="${name}">
-      <command_interface name="position"/>
-      <xacro:if value="${velocity_command}"><command_interface name="velocity"/></xacro:if>
+      <!-- effort_command: the joint takes an effort command only (a joint is claimed by one command type at a time) -->
+      <xacro:unless value="${effort_command}"><command_interface name="position"/></xacro:unless>
+      <xacro:if value="${effort_command}"><command_interface name="effort"/></xacro:if>
+      <xacro:if value="${velocity_command and not effort_command}"><command_interface name="velocity"/></xacro:if>
       <state_interface name="position">
         <param name="initial_value">${initial}</param>
       </state_interface>
@@ -50,19 +53,19 @@
   </xacro:macro>
 
   <!-- The arm joints of the profile (xacro has no loop; up to 12 joints), shared by the simulated/mock block and the real arm block. -->
-  <xacro:macro name="arm_position_joints" params="vel_cmd eff_state">
-        <xacro:if value="${arm_dof > 0}"><xacro:position_joint name="${arm_joint_names[0]}" initial="${home_arm[0]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 1}"><xacro:position_joint name="${arm_joint_names[1]}" initial="${home_arm[1]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 2}"><xacro:position_joint name="${arm_joint_names[2]}" initial="${home_arm[2]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 3}"><xacro:position_joint name="${arm_joint_names[3]}" initial="${home_arm[3]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 4}"><xacro:position_joint name="${arm_joint_names[4]}" initial="${home_arm[4]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 5}"><xacro:position_joint name="${arm_joint_names[5]}" initial="${home_arm[5]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 6}"><xacro:position_joint name="${arm_joint_names[6]}" initial="${home_arm[6]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 7}"><xacro:position_joint name="${arm_joint_names[7]}" initial="${home_arm[7]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 8}"><xacro:position_joint name="${arm_joint_names[8]}" initial="${home_arm[8]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 9}"><xacro:position_joint name="${arm_joint_names[9]}" initial="${home_arm[9]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 10}"><xacro:position_joint name="${arm_joint_names[10]}" initial="${home_arm[10]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
-        <xacro:if value="${arm_dof > 11}"><xacro:position_joint name="${arm_joint_names[11]}" initial="${home_arm[11]}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/></xacro:if>
+  <xacro:macro name="arm_position_joints" params="vel_cmd eff_state eff_cmd:=false">
+        <xacro:if value="${arm_dof > 0}"><xacro:position_joint name="${arm_joint_names[0]}" initial="${home_arm[0]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 1}"><xacro:position_joint name="${arm_joint_names[1]}" initial="${home_arm[1]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 2}"><xacro:position_joint name="${arm_joint_names[2]}" initial="${home_arm[2]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 3}"><xacro:position_joint name="${arm_joint_names[3]}" initial="${home_arm[3]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 4}"><xacro:position_joint name="${arm_joint_names[4]}" initial="${home_arm[4]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 5}"><xacro:position_joint name="${arm_joint_names[5]}" initial="${home_arm[5]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 6}"><xacro:position_joint name="${arm_joint_names[6]}" initial="${home_arm[6]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 7}"><xacro:position_joint name="${arm_joint_names[7]}" initial="${home_arm[7]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 8}"><xacro:position_joint name="${arm_joint_names[8]}" initial="${home_arm[8]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 9}"><xacro:position_joint name="${arm_joint_names[9]}" initial="${home_arm[9]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 10}"><xacro:position_joint name="${arm_joint_names[10]}" initial="${home_arm[10]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
+        <xacro:if value="${arm_dof > 11}"><xacro:position_joint name="${arm_joint_names[11]}" initial="${home_arm[11]}" velocity_command="${vel_cmd}" effort_state="${eff_state}" effort_command="${eff_cmd}"/></xacro:if>
   </xacro:macro>
 
   <!-- hardware:=gazebo only. gz-sim does not apply the URDF <mimic> of the telescopic lift stages, so the
@@ -216,6 +219,9 @@
       <xacro:if value="${dict()['unknown hardware: ' + hardware + ' (add a branch in mobile_manipulator.ros2_control.xacro)']}"/>
     </xacro:unless>
     <xacro:property name="eff_state" value="${hardware == 'gazebo'}"/>
+    <!-- gz_arm_effort:=true (hardware:=gazebo only; launch: sim_gazebo arm_controller:=joint_impedance): the arm joints
+         take an effort command interface instead of position and velocity. The lift joint keeps position and velocity. -->
+    <xacro:property name="eff_cmd" value="${hardware == 'gazebo' and '$(arg gz_arm_effort)' == 'true'}"/>
     <xacro:if value="${hardware == 'real'}"><xacro:mobile_manipulator_real_ros2_control/></xacro:if>
     <xacro:unless value="${hardware == 'real'}">
     <ros2_control name="mobile_manipulator_system" type="system">
@@ -239,7 +245,7 @@
       <xacro:if value="${lift_actuated}">
         <xacro:position_joint name="${lift_joint_name}" initial="${home_lift}" velocity_command="${vel_cmd}" effort_state="${eff_state}"/>
       </xacro:if>
-      <xacro:arm_position_joints vel_cmd="${vel_cmd}" eff_state="${eff_state}"/>
+      <xacro:arm_position_joints vel_cmd="${vel_cmd}" eff_state="${eff_state}" eff_cmd="${eff_cmd}"/>
       <xacro:base_actuated_wheel_joints/>
       <xacro:if value="${hardware == 'gazebo'}"><xacro:gazebo_mimic_stages/></xacro:if>
       <xacro:if value="${hardware in ('mujoco', 'gazebo')}">
