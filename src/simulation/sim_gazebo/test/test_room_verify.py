@@ -87,3 +87,13 @@ def test_cli_merges_into_the_verify_result_and_keeps_its_keys(tmp_path, capsys):
     pp.write_text(json.dumps({'format': 'x'}))
     assert rv.main(['--plan', str(pp), '--run', str(rp)]) == 2
     assert rv.main(['--plan', str(pp), '--run', str(tmp_path / 'nope.csv')]) == 2
+
+
+def test_ceiling_face_is_scored_like_a_wall_on_its_own_plane():
+    # ceiling plane z = 2.665, normal -z, u = +x, v = -y, 1 m x 1 m
+    ceil = face(4, 'ceiling', [0.0, 0.0, 2.665], [1, 0, 0], [0, -1, 0], [0, 0, -1], [-0.5, 0.5], [-0.5, 0.5])
+    xs = np.arange(-0.5, 0.5001, 0.01)
+    rows = [[0.0, x, y, 2.665, 10.0] for x in xs for y in xs]
+    m = rv.measure(plan(ceil), np.array(rows))
+    assert m['faces'][0]['coverage_percent'] > 99.0 and m['passed']
+    assert rv.measure(plan(ceil), np.array([[0.0, x, y, 2.6, 10.0] for x in xs for y in xs]))['faces'][0]['working_samples'] == 0

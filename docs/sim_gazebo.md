@@ -771,11 +771,12 @@ Same-session runs of `run_multi_stand_pass.sh` (two stands, ten columns, no cuRo
 - **Same network, two containers.** Mismatched `ROS_DOMAIN_ID`, RMW or SHM settings show up as `service is not available`.
 - Not verified: everything above was read from source; nothing was built or run.
 
-## Room pass (`scripts/run_room_pass.sh`, stage 1: the four walls)
+## Room pass (`scripts/run_room_pass.sh`: the four walls and the ceiling)
 
 Status: written, NOT run in a simulator (the ROS nodes were not even compiled on the host); the ROS-free parts are host tested. The
-project goal is full coverage and no collisions in an enclosed room, first in Gazebo. Stage 1 is the four walls; the ceiling is
-stage 2 (tool pointing up, horizontal-plane stands, arm reach to a 2.6 m ceiling with the lift).
+project goal is full coverage and no collisions in an enclosed room, first in Gazebo. `ROOM_PASS_CEILING=1` (default) works the four walls and
+the ceiling (stage 2: tool pointing up, horizontal stands, the lift cut below the ceiling, the ceiling slab in the world and the scene);
+`ROOM_PASS_CEILING=0` is the four-wall pass of stage 1 (world without the slab).
 
 ```bash
 ROOM_PASS_REPO=$PWD ROOM_PASS_OUT=/tmp/room_pass GZ_POSITION_GAIN=2.0 \
@@ -789,7 +790,7 @@ ROOM_PASS_REPO=$PWD ROOM_PASS_OUT=/tmp/room_pass GZ_POSITION_GAIN=2.0 \
 coverage figures are relative to it. The header of the script lists every knob; the arm, dock and speed knobs are those of `run_multi_stand_pass.sh`
 (`MULTI_STAND_*`). The flow:
 
-1. `scenario_sync.room_gz gen` writes the room (default 4 x 3 x 2.6 m, centred on the origin: `docs/scenario_sync.md`): `room_walls.sdf`
+1. (Ceiling: the closed `room.sdf` is the world, `room_plan_tool --include-ceiling --ceiling-gap 0.5` plans it, `stand-scenes --ceiling` puts the slab in every stand's scene, the manager's `dock_ik_lift_max_m` follows the cut lift, and the slab is a collision face for the scorer: any arm, lift or tool contact with `room_ceiling` outside a ceiling contact stage counts.) `scenario_sync.room_gz gen` writes the room (default 4 x 3 x 2.6 m, centred on the origin: `docs/scenario_sync.md`): `room_walls.sdf`
    (closed, door-free, no ceiling slab; the arm and the lift may pass the ceiling plane, the manager does not know about it yet), the
    planner's scene with every plane `pad` = 6.5 cm behind the physical face (the same offset as the single wall: face x 0.915, plane x 0.98),
    and checks that the spawn (world origin) is 0.6 m inside.
@@ -808,6 +809,8 @@ coverage figures are relative to it. The header of the script lists every knob; 
    `ROOM_PASS_MIN_COVERAGE` (0.95) or there is a collision over `ROOM_PASS_MAX_COLLISIONS` (0). The single-wall `score_run` is not run (it scores one plane).
 
 Unverified, in the order the first run will probably show them:
+
+- Ceiling: the tool pointing up with the lift raised, the dock IK and approach/retract along z, the stow from a raised-arm pose, and the arm's clearance to the slab are all unrun. The planner assumes a shoulder 0.5 m below the ceiling plane (`ROOM_PASS_CEILING_GAP`); the manager does not itself keep the shoulder or the folded arm under the slab, only the scorer measures it. The ceiling stands are parametric (no RM4D map). A ceiling stand's base yaw is 0.
 
 - The stand poses are arm-base poses from a parametric reach model (a sphere around the shoulder, the lift moving it), never checked against the
   RM4D map or MoveIt IK; the lowest and highest strokes (near the floor, near the top of a 2.6 m wall) and the corner stands (the base at 45 degrees
