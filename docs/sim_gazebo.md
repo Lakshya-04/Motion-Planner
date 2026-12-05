@@ -125,7 +125,7 @@ sensor reads minus the setpoint.
 - Ground truth: a gz contact sensor on the tool collision, summed by `contact_ground_truth.py`
   into `/ft_sensor/ground_truth_wrench` (WrenchStamped, frame `tcp_link`, the wrench the environment
   exerts on the tool at the tcp). For evaluation only; zero when nothing touches the tool.
-  Only the tool collision is counted (contact on the wrist or arm links is not).
+  Only the tool collision is counted here; contacts of the other links go to the link contact log (docs/collision_scorer.md).
 - Worlds: `wall_world_gen.py` / `sim_gazebo.wall_world` turn `wall_scene.json` (the coverage
   planner's input: wall slab behind the plane, obstacles as boxes `uv_on_wall` x
   `protrusion_max_m`) or a SceneModel YAML (`objects:` box, sphere, cylinder; `contact_surface`

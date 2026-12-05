@@ -19,8 +19,9 @@ Time base. The manager and sim logs are wall clock; the CSVs are seconds from th
 shift that puts most of the CSV's force samples inside the stage windows and reports the fraction it got.
 
 Limits (they are in the output `notes`): the MuJoCo link scan logs only penetrating pairs and one onset per pair for
-the whole run, so a repeat of a pair is in its duration, not a new event; Gazebo has no arm-link contact log, only the
-tool's.
+the whole run, so a repeat of a pair is in its duration, not a new event. Gazebo: the link contact log
+(sim_gazebo scripts/link_contact_log.py) writes the same UNEXPECTED_CONTACT / TOOL_CONTACT lines into sim_launch.log, one
+per onset, and a LINK_CONTACT_LOG header that says whether self contact was enabled.
 """
 import csv
 import json
@@ -33,6 +34,7 @@ _STAGE = re.compile(r'^(?:wall_column_\d+_)?(.+?)$')
 _UNEXP = re.compile(r'UNEXPECTED_CONTACT t=([\d.]+) (\S+) <-> (\S+) \[(\w+)\] depth=([\d.]+)')
 _TOOL = re.compile(r'TOOL_CONTACT t=([\d.]+) (\S+) <-> (\S+) depth=([\d.]+) force=(-?[\d.]+)')
 _SUMMARY_ITEM = re.compile(r'(\S+) <-> (\S+) (?:\[(\w+)\] )?steps=(\d+) max_depth=([\d.]+) m(?: max_force=([\d.]+) N)?;')
+_LINK_LOG = re.compile(r'LINK_CONTACT_LOG sensors=(\d+) self_collide=(true|false)')
 _TRUNC = re.compile(r"collision truncation at link pair '([^']*)' <-> '([^']*)'")
 
 
@@ -195,6 +197,12 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
     target = re.compile(target_regex)
     segs, trunc = parse_manager_log(manager_lines) if manager_lines is not None else ([], [])
     sim = parse_sim_log(sim_lines) if sim_lines is not None else None
+    link_log = None
+    for ln in sim_lines or ():
+        m = _LINK_LOG.search(ln)
+        if m:
+            link_log = dict(sensors=int(m.group(1)), self_collide=m.group(2) == 'true')
+            break
     stage_win = stage_windows(segs, allowed_stages, bridge_gap_s, exit_trail_s)
     events, notes, sources = [], [], []
 
@@ -211,9 +219,11 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         for e in sim['unexpected']:
             key = pair_key(e['a'], e['b'])
             st = summ.get(key, {})
-            seen.add(key)
+            # the summary covers the whole run: its duration goes on the pair's first event (a Gazebo pair can have several)
             add(type=e['kind'], pair=key, t=e['t'], sim_t=e['sim_t'], depth_m=st.get('max_depth_m', e['depth_m']),
-                force_n=None, duration_s=round(st['steps'] * step_s, 3) if st else None, source='sim_log')
+                force_n=None, duration_s=round(st['steps'] * step_s, 3) if st and key not in seen else None,
+                source='sim_log')
+            seen.add(key)
         for key, st in summ.items():  # a summary without its onset line (log truncated)
             if key not in seen:
                 add(type=st['kind'], pair=key, depth_m=st['max_depth_m'], force_n=None,
@@ -228,12 +238,15 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
             add(type='tool_non_target', pair=key, t=e['t'], sim_t=e['sim_t'], depth_m=st.get('max_depth_m', e['depth_m']),
                 force_n=st.get('max_force_n', e['force_n']), duration_s=round(st['steps'] * step_s, 3) if st else None,
                 source='sim_log')
-        if not sim['tool'] and not sim['tool_summary']:
+        if not sim['tool'] and not sim['tool_summary'] and link_log is None:
             notes.append('no TOOL_CONTACT lines in the sim log: the tool against non-target world geoms is not measured')
 
     # the tool against the target outside a contact stage, and (Gazebo) against anything else
     align = dict(method='none', offset_s=None, inside_fraction=None, force_samples=0)
     series = None
+    # Gazebo link contact log (sim_gazebo link_contact_log): its TOOL_CONTACT lines name the tool's partners exactly, so the
+    # recorder CSV's `others` column is then not used for tool_non_target (it would count the same touch twice)
+    tool_from_sim = sim is not None and bool(sim['tool'] or sim['tool_summary'])
     if contacts_csv:
         rows = read_contacts_csv(contacts_csv)
         series = ([r[0] for r in rows], [r[1] for r in rows])
@@ -258,7 +271,7 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                 for t, f, ents in rows:
                     w = t + off
                     for ent in ents:
-                        if not target.search(ent):
+                        if not tool_from_sim and not target.search(ent):
                             others.setdefault(ent, []).append((w, f))
                     if f > min_force_n and any(target.search(x) for x in ents) and \
                             not _in_windows(w, stage_win, stage_margin_s):
@@ -276,8 +289,14 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
             if align['inside_fraction'] is not None and align['inside_fraction'] < 0.8:
                 notes.append('only %.0f%% of the contact force falls inside the stage windows after the clock fit: the '
                              'outside-stage events may be misaligned' % (100 * align['inside_fraction']))
-    if sim is None or not any('UNEXPECTED_CONTACT_SUMMARY' in ln for ln in sim_lines):
-        notes.append('no arm-link contact log (Gazebo has none): arm, lift and base against the scene are not measured')
+    if link_log is not None:
+        sources.append('gazebo_link_contacts')
+        if not link_log['self_collide']:
+            notes.append('Gazebo link contacts measured against world bodies only: self_collide was off, so robot link '
+                         'against robot link (arm, lift, tool mount) is not measured')
+    elif sim is None or not any('UNEXPECTED_CONTACT_SUMMARY' in ln for ln in sim_lines):
+        notes.append('no arm-link contact log (no MuJoCo link scan, no Gazebo link_contact_log): arm, lift and base '
+                     'against the scene are not measured')
 
     events.sort(key=lambda e: (e['t'] is None, e['t'] or 0.0))
     by_pair, by_seg = {}, {}

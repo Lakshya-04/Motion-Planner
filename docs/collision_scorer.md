@@ -17,7 +17,7 @@ A collision is anything else, one event per onset:
 | type | source |
 |---|---|
 | `self`, `link_world` (arm link, lift, base, tool mount against a robot or scene body) | MuJoCo `UNEXPECTED_CONTACT t=` lines |
-| `tool_non_target` (tool against another wall, ceiling, obstacle) | MuJoCo `TOOL_CONTACT t=` lines; Gazebo `run.csv.contacts.csv` entity names |
+| `tool_non_target` (tool against another wall, ceiling, obstacle) | MuJoCo and Gazebo `TOOL_CONTACT t=` lines; Gazebo `run.csv.contacts.csv` entity names when there are none |
 | `tool_target_outside_stage` (force above `--min-force-n`, 2 N, outside every window) | `run.csv` force column, or the Gazebo contacts CSV |
 
 Each event has time, pair, segment (the manager segment it fell in, or `between_segments`), duration, depth and force
@@ -50,9 +50,26 @@ world geom, again after a 50-scan break) and `TOOL_CONTACT_SUMMARY` (steps, dept
 Gaps: the link scan sees only penetrating pairs and logs one onset per pair for the whole run (a repeat is in the
 duration, not a new event); with no stage windows (no manager log) tool-on-wall timing is not judged.
 
-Gazebo: the recorder's `run.csv.contacts.csv` has what the tool touches and the force, so tool events are measured.
-There is no contact log for arm links, lift or base, so those are not measured in Gazebo (the scorer says so in
-`notes`). A cheap fix is a Gazebo contact sensor on every robot collision and a bridge to a recorder; not done here.
+Gazebo: the recorder's `run.csv.contacts.csv` has what the tool touches and the force. The Gazebo link-contact log adds the
+rest (code `sim_gazebo/link_contacts.py`, node `scripts/link_contact_log.py`, on by default, `link_contact_log:=false` turns it off):
+
+- gz-sim has no world-level contact topic; contacts come from `contact` sensors, one per collision. `sim.launch.py` injects one
+  into the robot description for every `<collision>` of every link (base, lift stages, arm links, tool mount; update rate 20 Hz,
+  published only while touching), bridges each to `/link_contacts/<link>`, and starts the node. The tool tip keeps its own sensor
+  (`/tool_contact/contacts`), which the node also reads.
+- The node prints one raw line per onset (new onset after 0.5 s without contact): `UNEXPECTED_CONTACT` for a link against a
+  world body (`[link_world]`) or another robot link (`[self]`), `TOOL_CONTACT` for the tool tip against a world body, with depth
+  and force, plus cumulative `*_SUMMARY` lines every 30 s and at shutdown. They go to the launch output, so they are in
+  `sim_launch.log`, where the scorer reads them; no new file format. Both sensors of a pair report it, the log keeps one. A header
+  line `LINK_CONTACT_LOG sensors=N self_collide=..` tells the scorer the log exists, so a run with no contact is a measured zero.
+- When `TOOL_CONTACT` lines exist the scorer takes the tool's non-target partners from them and ignores the CSV `others` column.
+- Designed contacts are ignored (`base_skid_link|ground`, `*wheel*|ground`).
+- Robot link against robot link needs `link_contacts_self_collide:=true` (model `self_collide`); gz skips self contact otherwise, and
+  DART never reports the two links of one joint. It is off by default because it changes the physics; the scorer notes it when off.
+
+Not verified in a simulator: that the sensors bind to the collision names the URDF to SDF conversion produces (unnamed
+collisions are assumed `<link>_collision`, `_1`, ...; links lumped through fixed joints are assumed renamed by sdformat), that
+`self_collide` leaves the controllers working, and the real message rate and cost with about 30 sensors.
 
 ## Existing runs (read only)
 

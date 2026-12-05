@@ -144,3 +144,47 @@ def test_cli_exit_codes_and_merge(tmp_path):
     assert (tmp_path / 'collisions.json').is_file()
     assert subprocess.run(run + ['--max-collisions', '2'], capture_output=True).returncode == 0
     assert subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / 'nothing')], capture_output=True).returncode == 2
+
+
+def _gz_link_log(self_collide):
+    ln = '[x] [INFO] [%.9f] [link_contact_log]: ' % (W0 + 50)
+    return [ln + 'LINK_CONTACT_LOG sensors=30 self_collide=%s' % self_collide,
+            ln + 'UNEXPECTED_CONTACT t=1.000 arm_link <-> obstacle_1 [link_world] depth=0.0020',
+            ln + 'UNEXPECTED_CONTACT t=9.000 arm_link <-> obstacle_1 [link_world] depth=0.0030',
+            ln + 'UNEXPECTED_CONTACT_SUMMARY arm_link <-> obstacle_1 [link_world] steps=100 max_depth=0.0030 m;']
+
+
+def test_gazebo_link_log_onsets_are_events_and_duration_is_not_doubled():
+    res = cs.score(MANAGER, _gz_link_log('true'))
+    assert res['count'] == 2 and 'gazebo_link_contacts' in res['sources']
+    assert sorted(e['duration_s'] or 0 for e in res['events']) == [0, 1.0]
+    assert res['total_duration_s'] == pytest.approx(1.0)
+    assert not res['notes']
+
+
+def test_gazebo_link_log_without_self_collide_says_robot_robot_is_not_measured():
+    notes = cs.score(MANAGER, _gz_link_log('false'))['notes']
+    assert len(notes) == 1 and 'self_collide' in notes[0]
+
+
+def test_gazebo_link_log_with_no_contacts_is_a_measured_zero():
+    ln = '[x] [INFO] [%.9f] [link_contact_log]: LINK_CONTACT_LOG sensors=30 self_collide=true' % (W0 + 50)
+    res = cs.score(MANAGER, [ln])
+    assert res['count'] == 0 and res['passed'] and not any('no arm-link' in n for n in res['notes'])
+
+
+def test_gazebo_tool_lines_replace_the_csv_others_column(tmp_path):
+    p = tmp_path / 'run.csv.contacts.csv'
+    lines = ['t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others']
+    for t in range(0, 900):
+        sec = t / 10
+        on = 36 <= sec <= 72
+        ents, f = ('wall_0::link::collision', 10.0) if on else ('', 0.0)
+        if 20 <= sec <= 21:
+            ents, f = 'obstacle_0::link::collision', 3.0
+        lines.append(f'{sec:.4f},{f},1,1,0,0,0,{ents}')
+    p.write_text('\n'.join(lines) + '\n')
+    sim = ['[x] [INFO] [%.9f] [link_contact_log]: TOOL_CONTACT t=2.000 tool_tip_link <-> obstacle_0 depth=0.0010 '
+           'force=3.00' % (W0 + 20)]
+    res = cs.score(MANAGER, sim, None, str(p))
+    assert res['count'] == 1 and res['events'][0]['source'] == 'sim_log'
