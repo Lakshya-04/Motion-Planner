@@ -120,6 +120,32 @@ double toolStandoff(const ToolCoverageProfile & tool)
   return tool.task.contact ? 0.0 : std::max(0.0, tool.task.standoff_m);
 }
 
+// True when every corner of the column is within reach of a stand at `xy`, with the same window
+// (and margin) the planner uses: a wall column by its offset along the wall, a ceiling or floor
+// column by its horizontal distance.
+bool columnReachable(
+  const SurfacePatch & p, const StandColumns & c, const Vec2 & xy, const ReachModel & reach,
+  double standoff)
+{
+  const Vec2 n = p.normal.head<2>();
+  const Vec2 nh = n.norm() > 1e-9 ? Vec2(n.normalized()) : Vec2(Vec2::UnitX());
+  const Vec2 th(-nh.y(), nh.x());
+  for (const double u : {c.u_min, c.u_max}) {
+    for (const double v : {c.v_min, c.v_max}) {
+      const Eigen::Vector3d w = p.point(u, v, standoff);
+      const Vec2 d = w.head<2>() - xy;
+      const double dz = reach.dz(w.z());
+      if (p.kind == SurfaceKind::kWall) {
+        const double along = std::abs(d.dot(th)), perp = std::abs(d.dot(nh));
+        if (along > reach.halfExtent(perp, dz) + 1e-6) {return false;}
+      } else if (d.norm() > reach.halfExtent(0.0, dz) + 1e-6) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 struct WallInfo
 {
   bool usable{false};
@@ -191,7 +217,7 @@ struct Builder
   bool placeWallChunk(size_t idx, const WallInfo & wi, double ub, double ue, int depth)
   {
     const SurfacePatch & p = patches[idx];
-    if (ue - ub < 0.5 * res) {return true;}
+    if (ue - ub < kEps) {return true;}
     const double lo = ue - wi.w, hi = ub + wi.w;
     if (lo <= hi + kEps) {
       const double centre = 0.5 * (ub + ue);
@@ -213,7 +239,7 @@ struct Builder
     }
     if (depth >= 8 || ue - ub < 2.0 * res) {return false;}
     double mid = snapUp(0.5 * (ub + ue), p.u_min, res);
-    if (mid <= ub + kEps || mid >= ue - kEps) {mid = 0.5 * (ub + ue);}
+    if (mid <= ub + 0.5 * res || mid >= ue - 0.5 * res) {mid = 0.5 * (ub + ue);}
     return placeWallChunk(idx, wi, ub, mid, depth + 1) && placeWallChunk(idx, wi, mid, ue, depth + 1);
   }
 
@@ -221,13 +247,31 @@ struct Builder
   {
     const SurfacePatch & p = patches[idx];
     const double a0 = wi.own_lo, a1 = wi.own_hi;
-    if (a1 - a0 < 0.5 * res) {return true;}
+    if (a1 - a0 < kEps) {return true;}
+    if (a1 - a0 < 0.5 * res) {
+      // a sliver between two corner intervals (or at the end): the neighbouring column takes it
+      for (auto & st : wall_stands) {
+        for (auto & c : st.columns) {
+          if (c.patch_index != idx) {continue;}
+          const bool before = std::abs(c.u_max - a0) < 1e-6, after = std::abs(c.u_min - a1) < 1e-6;
+          if (!before && !after) {continue;}
+          StandColumns ext = c;
+          (before ? ext.u_max : ext.u_min) = before ? a1 : a0;
+          if (!columnReachable(p, ext, st.xy, reach, standoff)) {continue;}
+          c.u_max = ext.u_max; c.u_min = ext.u_min;
+          c.sub_patch.u_max = ext.u_max; c.sub_patch.u_min = ext.u_min;
+          return true;
+        }
+      }
+      return false;
+    }
     const double cap = std::max(2.0 * res, 2.0 * wi.w);
     const int n = std::max(1, static_cast<int>(std::ceil((a1 - a0) / cap - 1e-9)));
     std::vector<double> edge{a0};
     for (int k = 1; k < n; ++k) {
       const double e = std::min(a1, snapUp(a0 + k * (a1 - a0) / n, p.u_min, res));
-      if (e > edge.back() + kEps) {edge.push_back(e);}
+      // no interior edge within half a cell of the previous edge or of the end: that would be a sliver
+      if (e > edge.back() + 0.5 * res && e < a1 - 0.5 * res) {edge.push_back(e);}
     }
     edge.push_back(a1);
     bool ok = true;
@@ -294,6 +338,9 @@ struct Builder
     const Vec2 &n1 = info[i].n, &n2 = info[j].n;
     const double dot = n1.dot(n2);
     if (dot > 0.9 || dot < -0.5) {return;}  // collinear, or a sharp reflex notch
+    // convex corner only: each wall's far end lies on the room side of the other wall
+    const Vec2 far_i = endXy(i, 1 - ei), far_j = endXy(j, 1 - ej);
+    if ((far_j - corner).dot(n1) < 1e-6 || (far_i - corner).dot(n2) < 1e-6) {return;}
     const double s = std::max(info[i].s, info[j].s);
     const Vec2 p = corner + s * (n1 + n2) / (1.0 + dot);
     if (!geom.allowed(p)) {return;}
@@ -352,7 +399,7 @@ struct Builder
         std::vector<double> e{lo};
         for (int k = 1; k < n; ++k) {
           const double v = std::min(hi, snapUp(lo + k * (hi - lo) / n, lo, res));
-          if (v > e.back() + kEps) {e.push_back(v);}
+          if (v > e.back() + 0.5 * res && v < hi - 0.5 * res) {e.push_back(v);}
         }
         e.push_back(hi);
         return e;
@@ -371,7 +418,7 @@ struct Builder
   bool placeTile(size_t idx, double rh, double u0, double u1, double v0, double v1, int depth)
   {
     const SurfacePatch & p = patches[idx];
-    if (u1 - u0 < 0.5 * res || v1 - v0 < 0.5 * res) {return true;}
+    if (u1 - u0 < kEps || v1 - v0 < kEps) {return true;}
     const Vec2 centre = p.point(0.5 * (u0 + u1), 0.5 * (v0 + v1)).head<2>();
     const Vec2 corners[4] = {
       p.point(u0, v0).head<2>(), p.point(u1, v0).head<2>(), p.point(u1, v1).head<2>(),
@@ -401,12 +448,12 @@ struct Builder
     if (depth >= 6) {return false;}
     if (u1 - u0 >= v1 - v0) {
       double mid = snapUp(0.5 * (u0 + u1), p.u_min, res);
-      if (mid <= u0 + kEps || mid >= u1 - kEps) {return false;}
+      if (mid <= u0 + 0.5 * res || mid >= u1 - 0.5 * res) {return false;}
       return placeTile(idx, rh, u0, mid, v0, v1, depth + 1) &&
              placeTile(idx, rh, mid, u1, v0, v1, depth + 1);
     }
     double mid = snapUp(0.5 * (v0 + v1), p.v_min, res);
-    if (mid <= v0 + kEps || mid >= v1 - kEps) {return false;}
+    if (mid <= v0 + 0.5 * res || mid >= v1 - 0.5 * res) {return false;}
     return placeTile(idx, rh, u0, u1, v0, mid, depth + 1) &&
            placeTile(idx, rh, u0, u1, mid, v1, depth + 1);
   }
@@ -625,10 +672,10 @@ RoomCoveragePlan planRoomCoverage(
         serves = true;
         // ownership: cells whose centre lies in the column rectangle
         for (int cv = 0; cv < ver.height(); ++cv) {
-          const double v = p.v_min + (cv + 0.5) * res;
+          const double v = std::min(p.v_min + (cv + 0.5) * res, p.v_max - 1e-6);
           if (v < c.v_min - kEps || v >= c.v_max - kEps) {continue;}
           for (int cu = 0; cu < ver.width(); ++cu) {
-            const double u = p.u_min + (cu + 0.5) * res;
+            const double u = std::min(p.u_min + (cu + 0.5) * res, p.u_max - 1e-6);
             if (u >= c.u_min - kEps && u < c.u_max - kEps) {++owners[static_cast<size_t>(cv) * ver.width() + cu];}
           }
         }
@@ -658,14 +705,15 @@ RoomCoveragePlan planRoomCoverage(
     acc.covered_cells = rep.covered_cells;
     acc.covered_percent = acc.planned ? 100.0 * rep.covered_fraction : 0.0;
     acc.mean_overlap = rep.mean_overlap;
-    all_ok = all_ok && acc.planned && acc.unowned_cells == 0 && acc.multiply_owned_cells == 0;
+    all_ok = all_ok && acc.planned && acc.unowned_cells == 0 && acc.multiply_owned_cells == 0 &&
+      acc.covered_percent >= options.required_coverage_percent;
     sum += acc.covered_percent;
     out.min_covered_percent = std::min(out.min_covered_percent, acc.covered_percent);
     out.accounts.push_back(std::move(acc));
   }
   out.mean_covered_percent = patches.empty() ? 0.0 : sum / static_cast<double>(patches.size());
   out.success = all_ok;
-  if (!all_ok) {out.message = "at least one patch was not planned, or has gaps or double ownership";}
+  if (!all_ok) {out.message = "at least one patch was not planned, is covered below the required percent, or has gaps or double ownership";}
   return out;
 }
 
@@ -689,17 +737,9 @@ std::vector<std::string> checkRoomPlan(
     }
     for (const auto & c : st.columns) {
       const SurfacePatch & p = patches[c.patch_index];
-      const double zs[2] = {c.v_min, c.v_max};
-      for (const double u : {c.u_min, c.u_max}) {
-        for (const double v : zs) {
-          const Eigen::Vector3d w = p.point(u, v, standoff);
-          const double dh = (w.head<2>() - st.xy).norm();
-          const double dz = reach.dz(w.z());
-          if (std::hypot(dh, dz) > options.reach.arm_reach_m + 1e-6) {
-            problems.push_back(id.str() + " does not reach a corner of its columns on patch " +
-              std::to_string(p.id));
-          }
-        }
+      if (!columnReachable(p, c, st.xy, reach, standoff)) {
+        problems.push_back(id.str() + " does not reach a corner of its columns on patch " +
+          std::to_string(p.id));
       }
     }
   }

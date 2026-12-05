@@ -79,6 +79,9 @@ struct RoomCoverageOptions
   double stand_distance_m{-1.0};
   bool use_corner_stands{true};
   double min_stand_separation_m{0.05};  ///< checkRoomPlan flags two stands closer than this.
+  /// `success` needs every patch at least this percent covered by the planned strokes (and planned,
+  /// without gaps or double ownership).
+  double required_coverage_percent{99.9};
   std::vector<RoomObstacle2D> obstacles;
   bool use_start{false};
   Eigen::Vector2d start_xy{Eigen::Vector2d::Zero()};  ///< World x, y the base starts from.
@@ -125,7 +128,8 @@ struct SurfaceAccount
 
 struct RoomCoveragePlan
 {
-  bool success{false};               ///< Every patch planned and every cell owned once.
+  bool success{false};               ///< Every patch planned, every cell owned once, every patch covered
+                                     ///< to at least `required_coverage_percent`.
   std::string message;
   std::vector<RoomStand> stands;     ///< In visiting order.
   std::vector<SurfaceAccount> accounts;  ///< One per input patch, input order.
