@@ -388,7 +388,7 @@ TEST(MujocoSim, UnexpectedContactsListSelfAndLinkOnWorldButNotTheTool)
   for (const auto & s : fresh) {
     EXPECT_EQ(s.find("carriage"), std::string::npos) << "the tool on the wall is the intended contact: " << s;
     self = self || (s.find("link_a <-> link_b [self]") != std::string::npos);
-    link_world = link_world || (s.find("link_a <-> world [link_world]") != std::string::npos);
+    link_world = link_world || (s.find("link_a <-> world:wall [link_world]") != std::string::npos);
   }
   EXPECT_TRUE(self);
   EXPECT_TRUE(link_world);

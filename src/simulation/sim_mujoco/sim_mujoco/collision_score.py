@@ -58,7 +58,7 @@ def stage_of(label):
     return tail if tail in DEFAULT_STAGES + ('approach', 'dock') else label
 
 
-_FACE = re.compile(r'(room_(?:east|north|west|south|ceiling))')
+_FACE = re.compile(r'(room_(?:east|north|west|south|ceiling|floor))')
 
 
 def face_of(label):
