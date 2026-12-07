@@ -3,7 +3,7 @@
 
     collision_score.py RUN_DIR [--max-collisions N] [--merge-verify] [--out FILE] [--target-regex RE] [--json]
 
-Reads RUN_DIR/manager.log, sim_launch.log, run.csv (or run.csv.contacts.csv from the Gazebo recorder) when present.
+Reads RUN_DIR/manager.log, sim_launch.log, run.csv (or run.csv.contacts.csv from the Gazebo recorder) and collision_audit.json (offline geometric audit) when present.
 --merge-verify adds `collisions` to RUN_DIR/verify_result.json (every existing field stays; `passed_overall` is added).
 Exit code 0 when the count is within --max-collisions (default 0) and the score is verified, 1 over the limit, 3 within
 the limit but not verified (no stage windows, unknown target, clock only fitted and ambiguous; see
@@ -54,10 +54,15 @@ def main(argv=None):
     if wall_start is None and os.path.isfile(sidecar):
         with open(sidecar) as f:
             wall_start = float(json.load(f)['wall_start'])
+    audit = None
+    ap_ = path('collision_audit.json')
+    if ap_:
+        with open(ap_) as f:
+            audit = json.load(f)
     res = cs.score(cs.load_lines(mlog) if mlog else None, cs.load_lines(slog) if slog else None, csv_path, contacts,
                    target_regex=a.target_regex, allowed_stages=tuple(a.stages.split(',')),
                    stage_margin_s=a.stage_margin_s, min_force_n=a.min_force_n, step_s=a.step_s,
-                   max_collisions=a.max_collisions, wall_start=wall_start, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s)
+                   max_collisions=a.max_collisions, wall_start=wall_start, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s, audit=audit)
     with open(a.out or os.path.join(d, 'collisions.json'), 'w') as f:
         f.write(cs.dumps(res) + '\n')
     if a.merge_verify:

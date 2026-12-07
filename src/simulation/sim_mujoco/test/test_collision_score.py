@@ -240,6 +240,116 @@ def test_verified_field_in_clean_run(tmp_path):
     assert 'arm_links' in res['unmeasured']
 
 
+def _gz_link_log(self_collide):
+    ln = '[x] [INFO] [%.9f] [link_contact_log]: ' % (W0 + 50)
+    return [ln + 'LINK_CONTACT_LOG sensors=30 self_collide=%s' % self_collide,
+            ln + 'UNEXPECTED_CONTACT t=1.000 arm_link <-> obstacle_1 [link_world] depth=0.0020',
+            ln + 'UNEXPECTED_CONTACT t=9.000 arm_link <-> obstacle_1 [link_world] depth=0.0030',
+            ln + 'UNEXPECTED_CONTACT_SUMMARY arm_link <-> obstacle_1 [link_world] steps=100 max_depth=0.0030 m;']
+
+
+def test_gazebo_link_log_onsets_are_events_and_duration_is_not_doubled():
+    res = S(MANAGER, _gz_link_log('true'))
+    assert res['count'] == 2 and 'gazebo_link_contacts' in res['sources']
+    assert sorted(e['duration_s'] or 0 for e in res['events']) == [0, 1.0]
+    assert res['total_duration_s'] == pytest.approx(1.0)
+    assert not any('self_collide' in n for n in res['notes'])
+
+
+def test_gazebo_link_log_without_self_collide_says_robot_robot_is_not_measured():
+    r = S(MANAGER, _gz_link_log('false'))
+    assert 'arm_links' in r['unmeasured'] and any('self-contact' in x for x in r['unverified_reasons'])
+
+
+def test_gazebo_link_log_with_no_contacts_is_a_measured_zero():
+    res = S(MANAGER, _gz_check())
+    assert res['count'] == 0 and res['passed'] and not any('no arm-link' in n for n in res['notes'])
+    assert 'arm_links' not in res['unmeasured']
+
+
+def test_gazebo_tool_lines_replace_the_csv_others_column(tmp_path):
+    p = tmp_path / 'run.csv.contacts.csv'
+    lines = ['t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others']
+    for t in range(0, 900):
+        sec = t / 10
+        on = 36 <= sec <= 72
+        ents, f = ('wall_0::link::collision', 10.0) if on else ('', 0.0)
+        if 20 <= sec <= 21:
+            ents, f = 'obstacle_0::link::collision', 3.0
+        lines.append(f'{sec:.4f},{f},1,1,0,0,0,{ents}')
+    p.write_text('\n'.join(lines) + '\n')
+    sim = ['[x] [INFO] [%.9f] [link_contact_log]: LINK_CONTACT_LOG sensors=3 self_collide=true' % (W0 + 1),
+           '[x] [INFO] [%.9f] [link_contact_log]: TOOL_CONTACT t=2.000 tool_tip_link <-> obstacle_0 depth=0.0010 '
+           'force=3.00' % (W0 + 20)]
+    res = S(MANAGER, sim, None, str(p))
+    assert res['count'] == 1 and res['events'][0]['source'] == 'sim_log'
+
+
+def _gz_check(self_collide='true', check='injected=30 live=30 silent_sensors=none robot_prefix=ok'):
+    ln = '[x] [INFO] [%.9f] [link_contact_log]: ' % (W0 + 50)
+    out = [ln + 'LINK_CONTACT_LOG sensors=30 self_collide=%s' % self_collide]
+    return out + ([ln + 'LINK_CONTACT_CHECK ' + check] if check else [])
+
+
+def _clean(tmp_path, sim):
+    return S(MANAGER, sim, _write(tmp_path, burst(36, 72)), wall_start=W0)
+
+
+def test_verified_needs_a_live_log_with_self_contact_on(tmp_path):
+    r = _clean(tmp_path, _gz_check())
+    assert r['verified'] is True and r['unverified_reasons'] == [] and 'arm_links' not in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(check=None))
+    assert r['verified'] is False and 'liveness' in r['unverified_reasons'][0] and 'arm_links' in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(check='injected=30 live=28 silent_sensors=/a,/b robot_prefix=ok'))
+    assert not r['verified'] and '/a,/b' in r['unverified_reasons'][0] and 'arm_links' in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(check='injected=30 live=30 silent_sensors=none robot_prefix=mismatch:x'))
+    assert not r['verified'] and 'robot_name' in r['unverified_reasons'][0] and 'arm_links' in r['unmeasured']
+    r = _clean(tmp_path, _gz_check(self_collide='false'))
+    assert not r['verified'] and r['unverified_reasons'] == ['robot self-contact not measured (link_contacts_self_collide is off)']
+    assert 'arm_links' in r['unmeasured']
+
+
+def test_no_link_log_at_all_lists_arm_links(tmp_path):
+    r = _clean(tmp_path, ['[x] [INFO] [%.9f] [other]: nothing' % W0])
+    assert 'arm_links' in r['unmeasured']
+    assert 'arm_links' in S(MANAGER, None)['unmeasured']
+    assert _clean(tmp_path, SIM)['verified'] is True   # MuJoCo link scan: no Gazebo reasons
+
+
+def _audit(events=(), states=500):
+    return dict(model='planning_scene_acm', count=len(events), checked_states=states, events=list(events))
+
+
+def test_audit_makes_self_contact_measured_and_its_events_count(tmp_path):
+    base = _clean(tmp_path, _gz_check(self_collide='false'))
+    assert not base['verified'] and 'arm_links' in base['unmeasured']
+    ev = dict(kind='self', pair='lift_stage_2_link <-> arm_forearm_link', t=W0 + 50, depth_m=0.01)
+    r = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit([ev]))
+    assert r['verified'] and 'arm_links' not in r['unmeasured'] and 'collision_audit' in r['sources']
+    assert r['count'] == 1 and r['events'][0]['source'] == 'collision_audit' and r['events'][0]['type'] == 'self'
+    assert r['events'][0]['segment'] == 'wall_column_4_contact'
+    clean = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit())
+    assert clean['verified'] and clean['count'] == 0
+
+
+def test_audit_that_checked_nothing_measures_nothing_and_other_gaps_stay(tmp_path):
+    r = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit(states=0))
+    assert not r['verified'] and 'arm_links' in r['unmeasured']
+    r = S(MANAGER, _gz_check(self_collide='false', check='injected=30 live=20 silent_sensors=/a robot_prefix=ok'),
+          _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit())
+    assert not r['verified'] and any('silent' in x for x in r['unverified_reasons'])
+    bad = _audit([dict(kind='self', pair='a <-> b')]); bad['count'] = 3
+    assert any('differs' in x for x in S(MANAGER, None, audit=bad)['unverified_reasons'])
+
+
+def test_cli_reads_collision_audit_json(tmp_path):
+    (tmp_path / 'manager.log').write_text('\n'.join(MANAGER) + '\n')
+    (tmp_path / 'collision_audit.json').write_text(json.dumps(_audit([dict(kind='link_world', pair='arm_link <-> wall_9')])))
+    out = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path), '--target-regex', '^wall_0'], capture_output=True)
+    res = json.loads((tmp_path / 'collisions.json').read_text())
+    assert out.returncode == 1 and res['count'] == 1 and 'collision_audit' in res['sources']
+
+
 def test_face_of_knows_the_floor():
     assert cs.face_of('room_floor_column_2_press') == 'room_floor'
     assert cs.face_of('room_ceiling_contact') == 'room_ceiling' and cs.face_of('wall_column_4_press') is None

@@ -42,6 +42,7 @@ from launch_ros.actions import Node
 
 from mobile_manipulator_description.sensor_suite import DEPTH_ARGS, LIDAR_ARGS, resolve_sensor_args
 from sim_gazebo import base_drive
+from sim_gazebo import link_contacts
 from sim_gazebo import profile as prof
 from sim_gazebo import wall_world
 
@@ -246,6 +247,12 @@ def _launch(context):
                         gz_rgb_rate=lc('rgb_camera_rate_hz'))
     robot_description = xacro.process_file(
         os.path.join(desc_pkg, 'urdf', 'mobile_manipulator.urdf.xacro'), mappings=mappings).toxml()
+    # a contact sensor on every robot collision (docs/collision_scorer.md, "Gazebo link contacts"); on by default
+    link_log = lc('link_contact_log') == 'true'
+    link_sensors = []
+    if link_log:
+        robot_description, link_sensors = link_contacts.inject_contact_sensors(
+            robot_description, self_collide=lc('link_contacts_self_collide') == 'true')
 
     world = lc('world') or os.path.join(pkg, 'worlds', 'empty.sdf')
     rviz_world_wall = ''
@@ -291,6 +298,7 @@ def _launch(context):
     bridged = ['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
                '/ft_sensor/wrench@geometry_msgs/msg/WrenchStamped[gz.msgs.Wrench',
                '/tool_contact/contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts']
+    bridged += link_contacts.bridge_args(link_sensors)
     remaps = [('/ft_sensor/wrench', '/ft_sensor/wrench_gz')]
     if base_motion:
         # gz-side topics /base/* (VelocityControl, OdometryPublisher) -> the ROS names the MuJoCo sim uses
@@ -322,6 +330,13 @@ def _launch(context):
                               'world_frame': 'odom' if base_motion else 'world'}])
 
     actions = [gz, rsp, bridge, truth, spawn]
+    if link_log:
+        # contacts that are part of the design: the skid and the wheels rest on the floor
+        actions.append(Node(package='sim_gazebo', executable='link_contact_log.py', output='screen',
+                            parameters=[{'use_sim_time': True, 'robot_name': profile.robot_name,
+                                         'topics': [s['topic'] for s in link_sensors] + ['/tool_contact/contacts'],
+                                         'ignore': ['base_skid_link|ground', '*wheel*|ground'],
+                                         'self_collide': lc('link_contacts_self_collide') == 'true'}]))
     # the same RViz window as the MuJoCo sim (mp_rviz view.launch.py); on by default, skipped without a display or when
     # mp_rviz is not installed, rviz:=false opts out
     if lc('rviz').lower() in ('1', 'true', 'yes') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
@@ -435,6 +450,12 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz_scene', default_value='true', description='also start mp_viz_scene.py (wall, plan columns, stands)'),
         DeclareLaunchArgument('rviz_plan_file', default_value='', description='coverage_output.json the manager executes (plan columns)'),
         DeclareLaunchArgument('rviz_wall_scene', default_value='', description='wall_scene.json for the wall display (default: wall_scene)'),
+        DeclareLaunchArgument('link_contact_log', default_value='true',
+                              description='true: a gz contact sensor on every robot collision (100 Hz, publishes only in contact) '
+                                          'and link_contact_log.py, which prints UNEXPECTED_CONTACT / TOOL_CONTACT lines for '
+                                          'collision_score.py (docs/collision_scorer.md)'),
+        DeclareLaunchArgument('link_contacts_self_collide', default_value='false',
+                              description='keep false with the telescopic lift: true sets the model self_collide, the lift stages overlap by design and gz sim crashes (ODE aabbBound); self contact is audited offline instead (docs/collision_scorer.md)'),
         DeclareLaunchArgument('gui', default_value='false', description='true opens the gz GUI (server only otherwise)'),
         DeclareLaunchArgument('controller', default_value='jtc', description='jtc | jtac | none'),
         DeclareLaunchArgument('arm_controller', default_value='',
