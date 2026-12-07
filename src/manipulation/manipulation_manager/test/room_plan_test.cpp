@@ -100,8 +100,8 @@ TEST(RoomPlan, ColumnsCarryTheirStandFaceAndWallDirection)
     EXPECT_NEAR(cols.wall_dir[c].d[1], east ? 0.0 : 1.0, 1e-12);
     EXPECT_FALSE(cols.intents[c].poses.empty());
   }
-  EXPECT_EQ(cols.intents[0].label, "room_east_s0_c0");
-  EXPECT_EQ(cols.intents[5].label, "room_north_s1_c1");
+  EXPECT_EQ(cols.intents[0].label, "room_east_column_0");
+  EXPECT_EQ(cols.intents[5].label, "room_north_column_5");
   // the north columns are told apart by x (the tangent of a wall at +y), the east ones by y
   EXPECT_NEAR(cols.intents[4].poses.front().x, 1.7, 1e-9);
   EXPECT_NEAR(cols.intents[5].poses.front().x, 1.9, 1e-9);

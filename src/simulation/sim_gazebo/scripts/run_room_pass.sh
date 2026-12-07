@@ -37,6 +37,9 @@
 # Needs a sourced ROS environment with sim_gazebo, stand_navigator, ft_conditioner, compliant_trajectory_controller,
 # ft_bridge_hardware, coverage_planner (room_plan_tool), manipulation_manager, coverage_task_msgs, motion_planner_moveit and
 # mobile_manipulator_moveit_config. Extra arguments go to `ros2 launch manipulation_manager`.
+# Collision scoring: segment labels are room_<face>_column_<n>, which collision_score.py reads for the target face and the contact stage
+# (its `verified` flag and stage windows come from manager.log, so the manager's segment lines must be in $OUT/manager.log; the recorder's
+# run.csv.start.json gives the clock). link_contacts_self_collide:=true must NOT be passed: it crashes gz sim (the lift stages overlap by design).
 # NOT run in a simulator by the author of this script (docs/sim_gazebo.md, "Room pass").
 set -u
 PKG=$(ros2 pkg prefix sim_gazebo)
@@ -50,6 +53,9 @@ PAD=${ROOM_PASS_PAD:-0.065}
 SCENE_STEP=${ROOM_PASS_SCENE_STEP:-0.01}
 OCTO_RES=${ROOM_PASS_OCTOMAP_RES:-0.01}
 
+case "${MULTI_STAND_LAUNCH_ARGS:-}" in
+  *link_contacts_self_collide:=true*) echo "run_room_pass.sh: link_contacts_self_collide:=true crashes gz sim (the lift stages overlap by design, an ODE aabb assertion); leave it at its default (false)"; exit 2 ;;
+esac
 [ "${MULTI_STAND_ARM_CONTROLLER:-jtac}" != jtac ] && { echo "run_room_pass.sh: MULTI_STAND_ARM_CONTROLLER=cartesian_tracking is not supported (jtac only)"; exit 2; }
 export GZ_POSITION_GAIN=${GZ_POSITION_GAIN-2.0}
 gz_init "${ROOM_PASS_OUT:-/tmp/room_pass}"

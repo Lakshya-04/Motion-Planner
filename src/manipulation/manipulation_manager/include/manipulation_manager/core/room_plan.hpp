@@ -85,7 +85,7 @@ struct RoomColumns
 };
 
 /// Builds the intents of every face of every stand with `base` (its wall_dir is replaced per face) and labels them
-/// "room_<face>_s<stand>_c<k>" (the collision scorer reads the face from the label). A face whose plan yields no column adds none. @throws std::runtime_error for an invalid plan
+/// "room_<face>_column_<n>" (n = the column id; the collision scorer reads the face and the stage from it)
 /// of a face, a wall whose normal is not horizontal (the vertical-wall column grouping would be wrong).
 RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions & base);
 

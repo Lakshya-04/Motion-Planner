@@ -139,9 +139,9 @@ RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions 
       CoverageIntentOptions opt = base;
       opt.wall_dir = WallDirection::from(-face.normal[0], -face.normal[1], -face.normal[2]);
       auto columns = buildCoverageIntents(sf.plan, opt);
-      size_t k = 0;
       for (auto & c : columns) {
-        c.label = "room_" + face.name + "_s" + std::to_string(plan.stands[s].id) + "_c" + std::to_string(k++);
+        // the collision scorer parses room_<face>_column_<n>_<stage> (face_of / stage_of): n is the column id
+        c.label = "room_" + face.name + "_column_" + std::to_string(out.intents.size());
         out.intents.push_back(std::move(c));
         out.stand_of.push_back(s);
         out.face_of.push_back(fi);

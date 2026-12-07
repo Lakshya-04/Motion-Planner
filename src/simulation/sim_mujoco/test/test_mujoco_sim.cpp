@@ -410,3 +410,20 @@ TEST(MujocoSim, NoUnexpectedContactsWhenOnlyTheToolTouches)
   EXPECT_TRUE(fresh.empty());
   EXPECT_EQ(sim.unexpectedContactSummary(), "none");
 }
+
+TEST(MujocoSim, ToolContactScanReportsThePadOnTheWallOnceAndKeepsThePeakForce)
+{
+  MujocoSim sim(kModel, {"slide"});
+  sim.setJointPositions({0.2});
+  sim.setCommand(0, 0.5, 0.0);
+  sim.advance(1.0);  // the pad is pressed into the wall
+  std::vector<std::string> onsets;
+  sim.scanToolContacts(onsets);
+  ASSERT_EQ(onsets.size(), 1u);
+  EXPECT_NE(onsets[0].find(" <-> "), std::string::npos);
+  onsets.clear();
+  sim.scanToolContacts(onsets);
+  EXPECT_TRUE(onsets.empty()) << "a pair that keeps touching is reported once";
+  EXPECT_NE(sim.toolContactSummary().find("steps=2"), std::string::npos);
+  EXPECT_NE(sim.toolContactSummary().find("max_force="), std::string::npos);
+}
