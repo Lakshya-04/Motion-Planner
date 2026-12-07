@@ -2,6 +2,7 @@
 """Writes the data files of one named wall scenario for the MuJoCo manager passes.
 
     make_scenario_scene.py [--list] SHARE_DATA_DIR OUT_DIR NAME
+    make_scenario_scene.py [--room ROOM.yaml] [--spawn X,Y[,YAW]] [--stands STANDS.json] SHARE_DATA_DIR OUT_DIR room
 
 Output in OUT_DIR: smoke_wall_scene.json (the wall the sim builds), wall_pass_coverage_scene.json (the wall the
 coverage planner plans) and walls.pcd (the wall as MoveIt's octomap and the planner's observed mask), the stock
@@ -14,6 +15,8 @@ Obstacles (wall_scene.json schema, `obstacles[]`; the extra key `kind` is ignore
     sim, a blocked region for the planner, a surface in the point cloud;
   * `opening`: a hole through the wall (a window): the sim wall is cut around it (wall_world.py), the planner
     avoids it, the point cloud has no points there.
+The scenario `room` is not a wall: an enclosed room (floor, 4 walls, ceiling) from scenario_sync.room, the robot starting at
+--spawn in the room frame (default the room centre, facing +x); see room_world.py and docs/sim_mujoco.md "Enclosed room".
 A scenario may set `patch_z=(lo, hi)` (the contact patch's height, default PATCH_Z) and `wall_z=(lo, hi)` (the sim
 wall's height, default the stock 0.7 m around the patch): the planned wall, the sim wall, walls.pcd and the
 planning-scene curtain (walls_sim.pcd) follow. `--patch-z lo,hi` overrides the patch (the wall then spans
@@ -251,10 +254,37 @@ def build(src, out, name, patch_z=None):
             'PATCH_Z_LO': pz[0], 'PATCH_Z_HI': pz[1], 'WALL_Z_LO': wz[0] if wz else 'default', 'WALL_Z_HI': wz[1] if wz else 'default'}
 
 
+ROOM_ABOUT = 'enclosed room: floor, 4 walls, ceiling, the robot spawned inside (--room, --spawn, --stands)'
+
+
+def build_room_main(a):
+    """The `room` scenario: files in OUT_DIR and the KEY=value lines; returns the exit status."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))   # a source checkout
+    from sim_mujoco import room_world
+    try:
+        spawn = room_world.parse_spawn(a.spawn) if a.spawn else None
+        if spawn is None:   # the room centre
+            room = room_world.load_room_module()
+            spec = room.RoomSpec.load(a.room)
+            spawn = (spec.center[0], spec.center[1], 0.0)
+        info = room_world.build(a.room, a.out, spawn, a.stands, a.step)
+    except (ValueError, OSError, ImportError, TypeError) as e:
+        print(f'room: {e}', file=sys.stderr)
+        return 2
+    for k, v in info.items():
+        print(f'{k}={v}')
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--list', action='store_true', help='print the scenario names and what they are')
     ap.add_argument('--patch-z', metavar='LO,HI', help='contact patch height in m, replacing the scenario\'s')
+    ap.add_argument('--room', metavar='ROOM.yaml', help='room spec for the scenario `room` (default: scenario_sync\'s default room)')
+    ap.add_argument('--spawn', default=None, metavar='X,Y[,YAW]',
+                    help='robot start in the room frame, m and rad (room; default: the room centre, yaw 0)')
+    ap.add_argument('--stands', metavar='STANDS.json', help='the room planner\'s stands in the room frame (room): written to odom')
+    ap.add_argument('--step', type=float, default=0.05, help='room_walls.pcd spacing in m (room)')
     ap.add_argument('src', nargs='?')
     ap.add_argument('out', nargs='?')
     ap.add_argument('name', nargs='?')
@@ -262,9 +292,14 @@ def main():
     if a.list:
         for k, v in SCENARIOS.items():
             print(f'{k:18s} {v["mode"]:7s} {v["about"]}')
+        print(f'{"room":18s} {"room":7s} {ROOM_ABOUT}')
         return
     if not (a.src and a.out and a.name):
         ap.error('SHARE_DATA_DIR OUT_DIR NAME are required')
+    if a.name == 'room':
+        sys.exit(build_room_main(a))
+    if a.room or a.spawn or a.stands:
+        ap.error('--room, --spawn and --stands are for the scenario `room`')
     if a.name not in SCENARIOS:
         sys.exit(f'unknown scenario {a.name!r}; one of {", ".join(SCENARIOS)}')
     pz = None
