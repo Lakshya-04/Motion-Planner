@@ -30,6 +30,8 @@
 #                                  sim launch and starts trajectory_reference_bridge and points the manager's controller_name at it (MULTI_STAND_FOLLOW_ACTION overrides the action name); no force regulation; opt-in, not run in a simulator
 #   MULTI_STAND_LAUNCH_ARGS        more arguments of the sim launch; MULTI_STAND_OUT the output directory (default /tmp/multi_stand_pass)
 #   MULTI_STAND_SCORE_ARGS         extra score_run arguments
+#   MULTI_STAND_MAX_COLLISIONS     collisions allowed by collision_score.py before the pass fails (default 0)
+#   MULTI_STAND_TARGET_REGEX       surface the tool may touch in a stage whose label names no room face (default ^wall_0)
 #   MULTI_STAND_WALL_DX / _WALL_DY / _WALL_WIDTH  the wall's shift in x (0), the patch's start y (0.3) and width (0.9) in m
 #   MULTI_STAND_PAINT=1            live done / not done wall paint (RViz topic /mp_viz/coverage_paint; _PAINT_FEED defaults to mujoco, none = RViz only; default off;
 #                                  the MuJoCo viewer draws it when the sim is launched with viewer:=true in MULTI_STAND_LAUNCH_ARGS)
@@ -365,6 +367,14 @@ if [ -f "$REC" ]; then
   SC=$?
   echo "score exit code $SC"
 fi
+# measured collisions (docs/collision_scorer.md): added to verify_result.json when there is one; any collision over
+# MULTI_STAND_MAX_COLLISIONS (default 0) fails the pass. Run it again after the sim exits for the step counts.
+python3 "$PKG/lib/sim_mujoco/collision_score.py" "$OUT" --max-collisions "${MULTI_STAND_MAX_COLLISIONS:-0}" \
+    --target-regex "${MULTI_STAND_TARGET_REGEX:-^wall_0}" --merge-verify
+CS=$?
+echo "collision score exit code $CS"
+# 1: over the limit, 3: not verified (docs/collision_scorer.md)
+[ $CS -ne 0 ] && [ $CS -ne 2 ] && [ $SC -eq 0 ] && SC=1
 summary_line
 [ $RC -ne 0 ] && exit $RC
 exit $SC

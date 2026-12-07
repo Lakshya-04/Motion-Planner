@@ -263,6 +263,7 @@ CallbackReturn MujocoSystemInterface::on_deactivate(const rclcpp_lifecycle::Stat
 {
   if (sim_) {
     RCLCPP_INFO(kLogger, "UNEXPECTED_CONTACT_SUMMARY %s", sim_->unexpectedContactSummary().c_str());
+    RCLCPP_INFO(kLogger, "TOOL_CONTACT_SUMMARY %s", sim_->toolContactSummary().c_str());
   }
   return CallbackReturn::SUCCESS;
 }
@@ -326,6 +327,13 @@ hardware_interface::return_type MujocoSystemInterface::read(
     sim_->scanUnexpectedContacts(fresh);
     for (const auto & s : fresh) {
       RCLCPP_WARN(kLogger, "UNEXPECTED_CONTACT t=%.3f %s", sim_->time(), s.c_str());
+    }
+  }
+  {
+    std::vector<std::string> onsets;
+    sim_->scanToolContacts(onsets);
+    for (const auto & s : onsets) {
+      RCLCPP_INFO(kLogger, "TOOL_CONTACT t=%.3f %s", sim_->time(), s.c_str());
     }
   }
   static const bool diag_contacts = std::getenv("SIM_DIAG_CONTACTS") != nullptr;
