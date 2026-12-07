@@ -97,13 +97,34 @@ Silent-zero guards:
   ('robot self-contact not measured'). MuJoCo runs with the link scan are unaffected.
 - `unmeasured` lists `arm_links` for a Gazebo run unless the link log is live (check line: live equals injected, no silent sensor, prefix ok) and
   self_collide is on; only then can a Gazebo run pass a gate that needs the arm links measured.
-- Self contact: `link_contacts_self_collide:=true` (for a pass script: `MULTI_STAND_LAUNCH_ARGS='link_contacts_self_collide:=true'`)
-  sets the model `self_collide`. It is off by default because it changes the physics and nobody has run the controllers with it;
-  without it a Gazebo run is never `verified`. Room runs should turn it on once a sim run shows the controllers still work.
+- Self contact: `link_contacts_self_collide` must stay **false** with this robot. A Gazebo run with it on crashed gz sim (ODE
+  `aabbBound` assertion): the telescopic lift stages overlap by design (`UNEXPECTED_CONTACT t=0.000 lift_stage_2_link <->
+  lift_base_link [self] depth=0.1476`), and model-level `self_collide` turns that into huge constraint forces. There is no pair
+  filter, so the arg is documented as not usable here. Robot self contact is instead measured offline (next section); without that
+  audit a Gazebo run is `verified: false` with the reason 'robot self-contact not measured'.
 
-Not verified in a simulator: that the predicted lumped names are the ones sdformat gives for chains deeper than one fixed joint (the check line shows a miss), that
-`self_collide` leaves the controllers working, that DART reports non-adjacent robot pairs, that `gz topic -l` lists a sensor
+Not verified in a simulator: that the predicted lumped names are the ones sdformat gives for chains deeper than one fixed joint (the check line shows a miss), that `gz topic -l` lists a sensor
 topic before its first message, and the cost of about 30 sensors at 100 Hz (they publish only in contact).
+
+## Offline collision audit (`collision_audit.json`)
+
+A geometric self and robot-against-scene check of the states the run visited (an audit tool writes it; the scorer only reads
+it). Put it next to `run.csv`; `collision_score.py` picks it up and `score(..., audit=dict)` takes it parsed.
+
+    {"model": "planning_scene_acm",     # what was checked against what (free text; the allowed-collision matrix used)
+     "checked_states": 1200,            # number of robot states checked, must be > 0
+     "count": 1,                        # number of events, must equal len(events)
+     "events": [{"kind": "self",        # "self" (robot link against robot link) or "link_world"
+                 "pair": "arm_forearm_link <-> lift_stage_2_link",   # or "a" and "b" instead of "pair"
+                 "t": 1700000050.3,     # wall seconds, optional (gives the manager segment)
+                 "depth_m": 0.002}]}    # optional
+
+Effect: its events join the collision count (`source: collision_audit`, type from `kind`); with `checked_states > 0`, robot
+self contact and the arm links count as measured: `arm_links` leaves `unmeasured` and the Gazebo reason 'robot self-contact not
+measured' is dropped. Any other gap (a silent sensor, a prefix mismatch, an unknown clock) still makes the run unverified. An
+audit with no checked states, or a count that differs from its events, is itself an unverified reason. The audit checks
+planned or recorded states, not contact physics: it says the geometry never overlapped at those states, not that no touch
+happened between them.
 
 ## Existing runs (read only, no sidecar, so the clock is fitted)
 

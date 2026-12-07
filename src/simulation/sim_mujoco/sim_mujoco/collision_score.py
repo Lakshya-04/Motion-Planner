@@ -246,13 +246,16 @@ def _offset_candidates(optima, width_s):
 
 def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *, target_regex=None,
           allowed_stages=DEFAULT_STAGES, stage_margin_s=1.0, min_force_n=2.0, step_s=0.01, merge_gap_s=0.5,
-          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, wall_start=None, max_fit_ambiguity_s=4.0):
+          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, wall_start=None, max_fit_ambiguity_s=4.0, audit=None):
     """Classify every contact; see the module docstring. Returns the `collisions` dict.
 
     `verified` is False, with `unverified_reasons`, whenever the verdict rests on something not checked: no stage
     windows, a target surface that is not known, a recording clock that is only fitted (or fitted ambiguously).
     Then the count is the worst case over the plausible alignments and nothing is allowed that no window covers.
     `wall_start` is the wall clock of the recording's t = 0 (the recorder's sidecar): with it nothing is fitted.
+    `audit` is a parsed collision_audit.json (docs/collision_scorer.md): an offline geometric check of the robot
+    against itself and the scene. Its events join the count and, when it checked states, robot self contact and arm
+    links count as measured (the 'self-contact not measured' reason of the Gazebo link log is dropped).
     `unmeasured` lists contact classes the inputs cannot see (it does not affect `verified`)."""
     segs, trunc = parse_manager_log(manager_lines) if manager_lines is not None else ([], [])
     sim = parse_sim_log(sim_lines) if sim_lines is not None else None
@@ -325,6 +328,12 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
             unmeasured = [u for u in unmeasured if u not in ('arm_links', 'tool_vs_world_from_sim_log')]
         elif 'arm_links' not in unmeasured:
             unmeasured.append('arm_links')
+    audit_measured = False
+    if audit is not None:
+        audit_measured = _apply_audit(audit, add, reasons, sources)
+        if audit_measured:
+            unmeasured = [u for u in unmeasured if u != 'arm_links']
+            reasons = [r for r in reasons if r != SELF_REASON]
     tool_from_sim = link_log is not None and sim is not None and bool(sim['tool'] or sim['tool_summary'])
     if sim is None or 'arm_links' in unmeasured:
         notes.append('no arm-link contact record (Gazebo has none; MuJoCo writes its summary on shutdown): arm, lift '
@@ -451,6 +460,25 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         alignment=align, sources=sources, notes=[n for n in notes if n])
 
 
+SELF_REASON = 'robot self-contact not measured (link_contacts_self_collide is off)'
+
+
+def _apply_audit(audit, add, reasons, sources):
+    """Add the offline audit's events; -> True when it checked states (so it measured self and arm-link contact)."""
+    sources.append('collision_audit')
+    states = audit.get('checked_states')
+    if not isinstance(states, (int, float)) or states <= 0:
+        reasons.append('collision_audit.json checked no states: it measures nothing')
+        return False
+    evs = audit.get('events') or []
+    if audit.get('count') is not None and int(audit['count']) != len(evs):
+        reasons.append('collision_audit.json count (%s) differs from its %d listed events' % (audit['count'], len(evs)))
+    for e in evs:
+        add(type=e.get('kind') or 'self', pair=e.get('pair') or '%s <-> %s' % (e.get('a'), e.get('b')), t=e.get('t'),
+            depth_m=e.get('depth_m'), force_n=None, duration_s=None, source='collision_audit')
+    return True
+
+
 def gazebo_link_log_gaps(link_log, sim_lines):
     """Gazebo-specific reasons a zero is not proof (empty: the link log measures the arm, lift and base). link_log is the
     parsed LINK_CONTACT_LOG header, None without one."""
@@ -458,7 +486,7 @@ def gazebo_link_log_gaps(link_log, sim_lines):
         return []
     out = []
     if not link_log['self_collide']:
-        out.append('robot self-contact not measured (link_contacts_self_collide is off)')
+        out.append(SELF_REASON)
     check = None
     for ln in sim_lines or ():
         m = _LINK_CHECK.search(ln)

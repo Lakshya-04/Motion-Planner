@@ -455,8 +455,7 @@ def generate_launch_description():
                                           'and link_contact_log.py, which prints UNEXPECTED_CONTACT / TOOL_CONTACT lines for '
                                           'collision_score.py (docs/collision_scorer.md)'),
         DeclareLaunchArgument('link_contacts_self_collide', default_value='false',
-                              description='true: set the model self_collide so robot links can touch each other and the log '
-                                          'sees it; off by default because it changes the physics and has not been run'),
+                              description='keep false with the telescopic lift: true sets the model self_collide, the lift stages overlap by design and gz sim crashes (ODE aabbBound); self contact is audited offline instead (docs/collision_scorer.md)'),
         DeclareLaunchArgument('gui', default_value='false', description='true opens the gz GUI (server only otherwise)'),
         DeclareLaunchArgument('controller', default_value='jtc', description='jtc | jtac | none'),
         DeclareLaunchArgument('arm_controller', default_value='',

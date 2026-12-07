@@ -314,3 +314,37 @@ def test_no_link_log_at_all_lists_arm_links(tmp_path):
     assert 'arm_links' in r['unmeasured']
     assert 'arm_links' in S(MANAGER, None)['unmeasured']
     assert _clean(tmp_path, SIM)['verified'] is True   # MuJoCo link scan: no Gazebo reasons
+
+
+def _audit(events=(), states=500):
+    return dict(model='planning_scene_acm', count=len(events), checked_states=states, events=list(events))
+
+
+def test_audit_makes_self_contact_measured_and_its_events_count(tmp_path):
+    base = _clean(tmp_path, _gz_check(self_collide='false'))
+    assert not base['verified'] and 'arm_links' in base['unmeasured']
+    ev = dict(kind='self', pair='lift_stage_2_link <-> arm_forearm_link', t=W0 + 50, depth_m=0.01)
+    r = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit([ev]))
+    assert r['verified'] and 'arm_links' not in r['unmeasured'] and 'collision_audit' in r['sources']
+    assert r['count'] == 1 and r['events'][0]['source'] == 'collision_audit' and r['events'][0]['type'] == 'self'
+    assert r['events'][0]['segment'] == 'wall_column_4_contact'
+    clean = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit())
+    assert clean['verified'] and clean['count'] == 0
+
+
+def test_audit_that_checked_nothing_measures_nothing_and_other_gaps_stay(tmp_path):
+    r = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit(states=0))
+    assert not r['verified'] and 'arm_links' in r['unmeasured']
+    r = S(MANAGER, _gz_check(self_collide='false', check='injected=30 live=20 silent_sensors=/a robot_prefix=ok'),
+          _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit())
+    assert not r['verified'] and any('silent' in x for x in r['unverified_reasons'])
+    bad = _audit([dict(kind='self', pair='a <-> b')]); bad['count'] = 3
+    assert any('differs' in x for x in S(MANAGER, None, audit=bad)['unverified_reasons'])
+
+
+def test_cli_reads_collision_audit_json(tmp_path):
+    (tmp_path / 'manager.log').write_text('\n'.join(MANAGER) + '\n')
+    (tmp_path / 'collision_audit.json').write_text(json.dumps(_audit([dict(kind='link_world', pair='arm_link <-> wall_9')])))
+    out = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path), '--target-regex', '^wall_0'], capture_output=True)
+    res = json.loads((tmp_path / 'collisions.json').read_text())
+    assert out.returncode == 1 and res['count'] == 1 and 'collision_audit' in res['sources']
