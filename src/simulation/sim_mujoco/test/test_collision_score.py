@@ -348,3 +348,8 @@ def test_cli_reads_collision_audit_json(tmp_path):
     out = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path), '--target-regex', '^wall_0'], capture_output=True)
     res = json.loads((tmp_path / 'collisions.json').read_text())
     assert out.returncode == 1 and res['count'] == 1 and 'collision_audit' in res['sources']
+
+
+def test_face_of_knows_the_floor():
+    assert cs.face_of('room_floor_column_2_press') == 'room_floor'
+    assert cs.face_of('room_ceiling_contact') == 'room_ceiling' and cs.face_of('wall_column_4_press') is None

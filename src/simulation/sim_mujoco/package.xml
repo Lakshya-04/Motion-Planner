@@ -24,6 +24,7 @@
   <depend>sensor_msgs</depend>
 
   <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>scenario_sync</exec_depend>
   <exec_depend>mobile_manipulator_description</exec_depend>
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>
