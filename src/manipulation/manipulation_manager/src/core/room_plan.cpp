@@ -27,6 +27,51 @@ core_types::Pose parsePose(const nlohmann::json & p)
   return pose;
 }
 
+// A ceiling stroke is horizontal: each plan segment is one column, its poses resampled along the polyline at z_step_m
+// (the step of the wall columns, here along the stroke), orientation and height of the first pose of each leg.
+std::vector<CoverageSegmentIntent> buildCeilingStrokes(const RawCoveragePlan & plan, const CoverageIntentOptions & opt)
+{
+  if (plan.segments.empty()) {
+    throw std::runtime_error("room plan: a ceiling plan needs its strokes (segments)");
+  }
+  const double step = std::max(opt.z_step_m, 1e-3);
+  std::vector<CoverageSegmentIntent> out;
+  for (const auto & sg : plan.segments) {
+    CoverageSegmentIntent in;
+    in.mode_hint = "cartesian";
+    in.requires_contact = true;
+    in.requires_retraction = true;
+    in.target_eef_speed = opt.target_eef_speed;
+    for (size_t i = sg.start_index; i <= sg.end_index; ++i) {
+      const auto & b = plan.poses[i];
+      if (in.poses.empty()) {
+        in.poses.push_back(b);
+        continue;
+      }
+      const auto a = in.poses.back();
+      const double len = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z));
+      const size_t n = static_cast<size_t>(std::ceil(len / step));
+      for (size_t k = 1; k <= n; ++k) {
+        core_types::Pose p = a;
+        const double t = static_cast<double>(k) / static_cast<double>(n);
+        p.x = a.x + (b.x - a.x) * t;
+        p.y = a.y + (b.y - a.y) * t;
+        p.z = a.z + (b.z - a.z) * t;
+        in.poses.push_back(p);
+      }
+    }
+    if (in.poses.size() == 1) {   // a one-cell stroke: a short stroke around the point, as the wall columns do
+      auto p = in.poses.front();
+      p.x -= 0.01;
+      in.poses.front() = p;
+      p.x += 0.02;
+      in.poses.push_back(p);
+    }
+    out.push_back(std::move(in));
+  }
+  return out;
+}
+
 }  // namespace
 
 RoomPlan parseRoomPlan(const std::string & json_text)
@@ -130,15 +175,18 @@ RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions 
     for (const auto & sf : plan.stands[s].faces) {
       const size_t fi = face_index.at(sf.patch_id);
       const auto & face = plan.faces[fi];
-      if (std::abs(face.normal[2]) > 0.1) {
-        throw std::runtime_error(
-                "room plan: face " + face.name + " is not a vertical wall (columns of a " + face.kind +
-                " are not supported yet)");
-      }
       validateCoveragePlan(sf.plan);
       CoverageIntentOptions opt = base;
       opt.wall_dir = WallDirection::from(-face.normal[0], -face.normal[1], -face.normal[2]);
-      auto columns = buildCoverageIntents(sf.plan, opt);
+      std::vector<CoverageSegmentIntent> columns;
+      if (std::abs(face.normal[2]) <= 0.1) {
+        columns = buildCoverageIntents(sf.plan, opt);
+      } else if (face.normal[2] < -0.9 && face.kind == "ceiling") {
+        columns = buildCeilingStrokes(sf.plan, opt);   // tool pointing up: wall_dir is +z
+      } else {
+        throw std::runtime_error(
+                "room plan: face " + face.name + " is a " + face.kind + " (only walls and the ceiling are supported)");
+      }
       for (auto & c : columns) {
         // the collision scorer parses room_<face>_column_<n>_<stage> (face_of / stage_of): n is the column id
         c.label = "room_" + face.name + "_column_" + std::to_string(out.intents.size());

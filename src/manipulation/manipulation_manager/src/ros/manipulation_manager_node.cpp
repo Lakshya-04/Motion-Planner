@@ -1472,7 +1472,8 @@ private:
           if (ok && stand_check_enabled_) {
             ok = gateStand(visit[s], msg, gate_abort);
           }
-          if (ok && wall_dock_enabled_) {
+          // the wall dock measures a horizontal gap to a vertical wall: not for a ceiling stand (wall direction up)
+          if (ok && wall_dock_enabled_ && std::abs(wall_dir_.d[2]) < 0.5) {
             ok = wallDockStand(s, plannedWallDockStandoff(visit[s], plan_wall), msg, gate_abort);
           }
         }
@@ -2839,7 +2840,7 @@ private:
         if (visit && p.stand >= 0 && static_cast<size_t>(p.stand) < visit->size()) {
           StanceStand target = (*visit)[static_cast<size_t>(p.stand)];
           bool need_drive = at_stand != p.stand;
-          if (v.restand) {
+          if (v.restand && std::abs(wall_dir_.d[2]) < 0.5) {   // plan_stands is the vertical-wall search: no re-stand for the ceiling
             std::vector<StanceStand> ns;
             std::vector<std::vector<size_t>> nt;
             std::string why;

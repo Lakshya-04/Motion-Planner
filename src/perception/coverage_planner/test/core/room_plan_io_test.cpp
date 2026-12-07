@@ -137,3 +137,29 @@ TEST(RoomPlanIo, PlanFileHasEveryStandItsFacesAndAFullAccount)
   }
   EXPECT_EQ(faces_seen.size(), 4U);   // every wall is worked on from some stand
 }
+
+TEST(RoomPlanIo, CeilingStandsCarryHorizontalStrokesOnTheCeilingPlane)
+{
+  auto scene = loadRoomScene(writeScene("room_scene_d.json"), true);
+  clipWallsToBand(scene, 0.3, 2.3);
+  auto o = options();
+  o.reach.lift_max_m = 1.0;   // the shoulder kept below the 2.6 m ceiling
+  const auto plan = planRoomCoverage(scene.patches, tool(), o);
+  ASSERT_EQ(plan.accounts.size(), 5U);
+  EXPECT_TRUE(plan.accounts[4].planned) << plan.accounts[4].message;
+  EXPECT_GE(plan.accounts[4].covered_percent, 99.9);
+  const auto j = roomPlanToJson(plan, scene, RoomPlanMeta{});
+  size_t ceiling_stands = 0;
+  for (const auto & st : j.at("stands")) {
+    for (const auto & f : st.at("faces")) {
+      if (f.at("kind") != "ceiling") {continue;}
+      ++ceiling_stands;
+      EXPECT_NEAR(f.at("normal")[2].get<double>(), -1.0, 1e-9);
+      for (const auto & ps : f.at("coverage").at("path").at("poses")) {
+        EXPECT_NEAR(ps.at("position").at("z").get<double>(), kH, 1e-6);   // on the plane
+      }
+      EXPECT_FALSE(f.at("coverage").at("segments").empty());
+    }
+  }
+  EXPECT_GE(ceiling_stands, 2U);
+}
