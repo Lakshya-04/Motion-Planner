@@ -30,6 +30,7 @@ lib | manipulation_manager_column_reach | src/manipulation/manipulation_manager/
 lib | manipulation_manager_core | src/manipulation/manipulation_manager/include | src/manipulation/manipulation_manager/src/core/base_stance_check.cpp src/manipulation/manipulation_manager/src/core/coverage_feasibility_analyzer.cpp src/manipulation/manipulation_manager/src/core/coverage_task.cpp src/manipulation/manipulation_manager/src/core/coverage_plan_intents.cpp src/manipulation/manipulation_manager/src/core/manipulation_manager.cpp src/manipulation/manipulation_manager/src/core/motion_exec_reporter.cpp src/manipulation/manipulation_manager/src/core/stand_check.cpp src/manipulation/manipulation_manager/src/ros/coverage/coverage_output_json_source.cpp | core_types ros_adapters motion_planner_core | 
 lib | sim_mujoco_helpers | src/simulation/sim_mujoco/include |  |  | 
 
+lib | collision_audit_core | src/simulation/collision_audit/include | src/simulation/collision_audit/src/core/joint_log.cpp src/simulation/collision_audit/src/core/scene_spec.cpp src/simulation/collision_audit/src/core/sampling.cpp src/simulation/collision_audit/src/core/segments.cpp src/simulation/collision_audit/src/core/report.cpp |  | 
 test | test_command_guard | core_types | src/common/core_types/test/test_command_guard.cpp | 
 test | test_pivot_calibration | core_types | src/common/core_types/test/test_pivot_calibration.cpp | 
 test | test_plane_touch_calibration | core_types | src/common/core_types/test/test_plane_touch_calibration.cpp | 
@@ -167,3 +168,4 @@ test | tool_trace_test | manipulation_manager_core | src/manipulation/manipulati
 test | travel_pose_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/travel_pose_test.cpp | 
 test | wall_direction_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/wall_direction_test.cpp | 
 test | test_joint_command_mode | sim_mujoco_helpers | src/simulation/sim_mujoco/test/test_joint_command_mode.cpp | 
+test | collision_audit_core_test | collision_audit_core | src/simulation/collision_audit/test/collision_audit_core_test.cpp | 
