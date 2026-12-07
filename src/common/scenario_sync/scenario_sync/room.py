@@ -219,11 +219,14 @@ def _sim_dir(repo, sim, mod):
     return os.path.join(repo, 'src', 'simulation', sim, mod, 'wall_world.py')
 
 
-def gazebo_sdf(repo, scene, spec, out_path):
+def gazebo_sdf(repo, scene, spec, out_path, kinds=None):
+    """room.sdf; `kinds` (e.g. ('wall',)) keeps only the faces of those kinds (None = every face)."""
     wg = load_module(_sim_dir(repo, 'sim_gazebo', 'sim_gazebo'), '_room_gz_wall_world')
     wg.WALL_THICKNESS = spec.thickness
     shapes = []
     for f in spec.faces():
+        if kinds is not None and f.kind not in kinds:
+            continue
         s = wg.wall_scene_shapes(scene, f.id)[0]
         s.name = f'room_{f.name}'
         shapes.append(s)

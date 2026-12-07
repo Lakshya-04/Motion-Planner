@@ -60,7 +60,19 @@ Success needs every patch planned, owned once and covered to `required_coverage_
 
 Tested on a 4 x 3 m room with a 2.6 m ceiling and a 1.1 m arm on a 0 to 1.5 m lift (`room_coverage_test`): all five faces planned, every patch at least 99.9 percent covered by the planned strokes, every stand at least 0.45 m inside the walls, ceiling tiles within the stated reach, corner stands save wall stands, a pillar obstacle is avoided, an arm too short for the ceiling is reported. `planHorizontalStands` in the reachability core takes the same footprint check (`StandFootprint`) for a caller that uses the RM4D map instead of the parametric reach.
 
-Not covered: obstacles on a patch (a window, a door), the base path and base collisions between stands, an arm base offset from the base centre, non-box obstacles, and any simulator or hardware run. The manager does not call it yet.
+Not covered: obstacles on a patch (a window, a door), the base path and base collisions between stands, an arm base offset from the base centre, non-box obstacles, and any simulator or hardware run. The manager reads the result in room mode (see below, `docs/manager_parameters.md`).
+
+### Room plan file (`room_plan_tool`)
+
+`room_plan_tool` (`src/core/room_plan_main.cpp`, ROS-free, installed as `lib/coverage_planner/room_plan_tool`) reads a `room_scene.json` (`scenario_sync.room`, one wall entry per face with its `kind`), plans every face with `planRoomCoverage` and writes `room_plan.json`:
+
+    room_plan_tool --scene room_scene.json --out room_plan.json [--include-ceiling] [--z-band LO HI] [--start X Y]
+        [--arm-reach 1.3] [--lift-min 0] [--lift-max 1.5] [--mount-z 1.17] [--footprint 0.35] [--clearance 0.10]
+        [--stand-distance D] [--no-corners] [--swath 0.14] [--overlap 15] [--tool-yaw -90] [--resolution 0.02] [--pad 0.065]
+
+Exit 0 when every face is planned and `checkRoomPlan` has nothing to report, 1 when the plan was written but is not complete (the accounts say which face), 2 for bad input. The ceiling and floor entries are dropped unless `--include-ceiling`. `--z-band` cuts the walls to a height band (the accounts are then relative to that band, and the file records it as `z_band_m`). `--pad` is how far the scene's planes lie behind the physical faces (the tool tip ends short of the tcp): the base keeps `pad` more distance from every wall. The tool is a contact tool with the stated swath and overlap, vertical strokes and `--tool-yaw` as the tool frame yaw; no profile file is read.
+
+File format `room_plan/1`: `frame_id`, `success`, `message`, `pad_depth_m`, `z_band_m`, `min_covered_percent`, `faces[]` (`patch_id`, `name`, `kind`, `normal` into the room, `origin`, `u`, `v`, `u_range_m`, `v_range_m`), `stands[]` in visiting order (`id`, `x`, `y`, `yaw`, `corner`, and `faces[]` with the `patch_id`, the `columns[]` extents and `coverage.path.poses` / `coverage.segments`, the layout of `final_lifted_and_expanded` in `coverage_output.json`, all columns of that face at that stand concatenated), `accounts[]` (per face `covered_percent`, `unowned_cells`, `multiply_owned_cells`, `stands`, `planned`, `message`), `check[]` (problems `checkRoomPlan` found), `reach`. Tests: `room_plan_io_test` (a 4 x 3 x 2.6 m room: faces load, the band clip, every wall at least 99.9 percent, poses on the face planes inside the band, every wall worked from some stand). On the default room with the stated arm (1.3 m reach, lift 0 to 1.5 m, shoulder 1.17 m above the lift zero, 0.35 m footprint, 0.1 m clearance, 6.5 cm pad) the four walls take 8 stands, 4 of them corner stands, every wall 100 percent of its raster; whether the real arm reaches what the parametric model says is not checked.
 
 ## Coverage feed over ROS
 

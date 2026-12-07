@@ -50,6 +50,7 @@ add_library(${PROJECT_NAME}_core
   src/core/stand_check.cpp
   src/core/coverage_task.cpp
   src/core/coverage_plan_intents.cpp
+  src/core/room_plan.cpp
   src/ros/execution/jtac_execution_adapter.cpp
   src/ros/coverage/coverage_output_json_source.cpp
   src/ros/coverage/ros_coverage_source.cpp
@@ -274,6 +275,11 @@ if(BUILD_TESTING)
   ament_add_gtest(coverage_plan_intents_test test/coverage_plan_intents_test.cpp)
   if(TARGET coverage_plan_intents_test)
     target_link_libraries(coverage_plan_intents_test ${PROJECT_NAME}_core core_types::core_types)
+  endif()
+
+  ament_add_gtest(room_plan_test test/room_plan_test.cpp)
+  if(TARGET room_plan_test)
+    target_link_libraries(room_plan_test ${PROJECT_NAME}_core core_types::core_types)
   endif()
 
   ament_add_gtest(wall_direction_test test/wall_direction_test.cpp)
