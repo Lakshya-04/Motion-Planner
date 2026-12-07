@@ -243,3 +243,57 @@ def test_verified_field_in_clean_run(tmp_path):
 def test_face_of_knows_the_floor():
     assert cs.face_of('room_floor_column_2_press') == 'room_floor'
     assert cs.face_of('room_ceiling_contact') == 'room_ceiling' and cs.face_of('wall_column_4_press') is None
+
+
+# ---- Gazebo: the recording runs on sim time, real-time factor 3.5 ----
+
+RTF = 3.5
+
+
+def gz_manager():
+    return [seg('wall_column_4_press', 40 * RTF, 4000), seg('wall_column_4_contact', 120 * RTF, int(75 * RTF * 1000))]
+
+
+def gz_contacts(tmp_path, with_wall=False, end=100.0):
+    lines = ['t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others' + (',wall' if with_wall else '')]
+    for i in range(int(end * 10) + 1):
+        t = i / 10
+        on = t >= 45
+        w = f',{W0 + RTF * t:.3f}' if with_wall else ''
+        lines.append(f'{t:.4f},{10.0 if on else 0.0},1,1,0,0,0,{"wall_0::link::collision" if on else ""}{w}')
+    p = tmp_path / 'run.csv.contacts.csv'
+    p.write_text('\n'.join(lines) + '\n')
+    return str(p)
+
+
+def gz_sim():
+    return ['[x] [INFO] [%.9f] [link_contact_log]: TOOL_CONTACT t=%.3f tool_tip_link <-> wall_0 depth=0.0 force=1.4'
+            % (W0 + RTF * t, t) for t in (45.0, 100.0)]
+
+
+def test_gazebo_rtf_burst_inside_the_press_window_is_not_a_collision(tmp_path):
+    c = gz_contacts(tmp_path)
+    res = cs.score(gz_manager(), gz_sim(), None, c, target_regex='^wall_0', wall_start=W0, start_clock='sim')
+    assert res['count'] == 0 and res['verified'] and res['alignment']['method'] == 'sim_wall_anchors'
+    # the old reading, the sidecar as a rate-1 shift, put the same force 147 s... of wall time away from its window
+    naive = cs.score(gz_manager(), [], None, c, target_regex='^wall_0', wall_start=W0, start_clock='wall')
+    assert naive['count'] >= 1
+
+
+def test_gazebo_sidecar_alone_is_not_a_clock(tmp_path):
+    res = cs.score(gz_manager(), [], None, gz_contacts(tmp_path), target_regex='^wall_0', wall_start=W0,
+                   start_clock='sim')
+    assert not res['verified'] and any('sim time' in r for r in res['unverified_reasons'])
+
+
+def test_gazebo_samples_after_the_last_anchor_are_not_judged(tmp_path):
+    res = cs.score(gz_manager(), gz_sim(), None, gz_contacts(tmp_path, end=110.0), target_regex='^wall_0',
+                   wall_start=W0, start_clock='sim')
+    assert not res['verified'] and res['alignment']['unjudged_force_samples'] > 0
+
+
+def test_per_sample_wall_column_is_the_clock(tmp_path):
+    res = cs.score(gz_manager(), [], None, gz_contacts(tmp_path, with_wall=True), target_regex='^wall_0')
+    assert res['count'] == 0 and res['verified'] and res['alignment']['method'] == 'sample_wall'
+    bad = cs.score(gz_manager()[:1], [], None, gz_contacts(tmp_path, with_wall=True, end=100.0), target_regex='^wall_0')
+    assert bad['count'] >= 1 or not bad['verified']

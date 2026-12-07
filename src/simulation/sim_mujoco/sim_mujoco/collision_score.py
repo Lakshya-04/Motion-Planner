@@ -125,12 +125,16 @@ def read_run_csv(path):
 
 
 def read_contacts_csv(path):
-    """-> list of (t, force_norm, [entities]) from the Gazebo recorder's PATH.contacts.csv."""
-    rows = []
+    """-> list of (t, force_norm, [entities]) from the Gazebo recorder's PATH.contacts.csv; the optional `wall` column
+    (wall clock of each sample) is left in `read_contacts_csv.walls` as [(t, wall)]."""
+    rows, walls = [], []
     with open(path, newline='') as fh:
         for r in csv.DictReader(fh):
             ents = [e for e in re.split(r'[;|,\s]+', r.get('others', '') or '') if e]
             rows.append((float(r['t']), float(r['force_norm']), ents))
+            if r.get('wall'):
+                walls.append((float(r['t']), float(r['wall'])))
+    read_contacts_csv.walls = walls
     return rows
 
 
@@ -224,6 +228,24 @@ def _intervals(samples, gap_s):
     return out
 
 
+def piecewise_map(anchors):
+    """[(t, wall)] ascending -> f(t): linear between anchors, None outside the first..last anchor. A real-time factor that
+    is not 1, and not constant, is why the recording clock cannot be one shift."""
+    import bisect
+    anchors = sorted(set(anchors))
+    ts = [a[0] for a in anchors]
+
+    def f(t):
+        if t < ts[0] or t > ts[-1]:
+            return None
+        i = bisect.bisect_left(ts, t)
+        if ts[i] == t:
+            return anchors[i][1]
+        (t0, w0), (t1, w1) = anchors[i - 1], anchors[i]
+        return w0 + (t - t0) * (w1 - w0) / (t1 - t0)
+    return f
+
+
 def _offset_candidates(optima, width_s):
     """Representatives of the tied optima: first, middle and last of each contiguous run (a run is a stretch with
     no gap over 0.5 s), at most 30."""
@@ -243,13 +265,17 @@ def _offset_candidates(optima, width_s):
 
 def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *, target_regex=None,
           allowed_stages=DEFAULT_STAGES, stage_margin_s=1.0, min_force_n=2.0, step_s=0.01, merge_gap_s=0.5,
-          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, wall_start=None, max_fit_ambiguity_s=4.0):
+          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, wall_start=None, start_clock='wall', max_fit_ambiguity_s=4.0):
     """Classify every contact; see the module docstring. Returns the `collisions` dict.
 
     `verified` is False, with `unverified_reasons`, whenever the verdict rests on something not checked: no stage
     windows, a target surface that is not known, a recording clock that is only fitted (or fitted ambiguously).
     Then the count is the worst case over the plausible alignments and nothing is allowed that no window covers.
-    `wall_start` is the wall clock of the recording's t = 0 (the recorder's sidecar): with it nothing is fitted.
+    `wall_start` is the wall clock of the recording's t = 0 (the recorder's sidecar). `start_clock` says what the
+    recording's seconds are: 'wall' (rate 1, MuJoCo) or 'sim' (Gazebo: the real-time factor is not 1 and not constant;
+    the map is then piecewise linear through the sidecar start and the TOOL_CONTACT / UNEXPECTED_CONTACT lines, which
+    carry both a sim `t=` and a wall stamp, and samples after the last anchor are not judged). A per-sample `wall`
+    column in the contacts CSV beats both.
     `unmeasured` lists contact classes the inputs cannot see (it does not affect `verified`)."""
     segs, trunc = parse_manager_log(manager_lines) if manager_lines is not None else ([], [])
     sim = parse_sim_log(sim_lines) if sim_lines is not None else None
@@ -322,14 +348,16 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
     align = dict(method='none', offset_s=None, inside_fraction=None, force_samples=0, ambiguity_s=None)
     onset_outside = [e for e in events if e['type'] == 'tool_target_outside_stage' and e['source'] == 'sim_log']
 
-    def tool_events(off):
+    def tool_events(mapf):
         out = []
         times, forces = series
         if rows is not None:
             others = {}
             outside = {}
             for t, f, ents in rows:
-                w = t + off
+                w = mapf(t)
+                if w is None:
+                    continue
                 for ent in ents:
                     if _allowed(w, stage_win, stage_margin_s, ent):
                         continue
@@ -344,8 +372,8 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                         out.append(dict(type=typ, pair='tool <-> ' + ent, t=a, duration_s=round(b - a, 3),
                                         depth_m=None, force_n=round(f, 2), source='contacts_csv'))
         else:
-            smp = [(t + off, f) for t, f in zip(times, forces)
-                   if f > min_force_n and not _allowed(t + off, stage_win, stage_margin_s)]
+            smp = [(mapf(t), f) for t, f in zip(times, forces)
+                   if f > min_force_n and mapf(t) is not None and not _allowed(mapf(t), stage_win, stage_margin_s)]
             for a, b, f in _intervals(smp, merge_gap_s):
                 if any(a - 1.0 <= e['t'] <= b + 1.0 for e in onset_outside if e['t'] is not None):
                     continue  # the plugin's own onset line already counts this touch
@@ -359,13 +387,42 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         n_force = sum(1 for f in forces if f > min_force_n)
         align['force_samples'] = n_force
         offs = None
-        if wall_start is not None:
+        walls = getattr(read_contacts_csv, 'walls', []) if rows is not None else []
+        anchors = []
+        if sim is not None:
+            anchors = [(e['sim_t'], e['t']) for e in sim['tool'] + sim['unexpected'] if e['t'] is not None]
+        sim_start = None
+        if rows is not None and anchors and sim['tool']:
+            edge = next((r[0] for r in rows if r[2]), None)
+            if edge is not None:
+                sim_start = min(e['sim_t'] for e in sim['tool']) - edge
+        if len(walls) > 1:
+            offs = [piecewise_map(walls)]
+            align.update(method='sample_wall', offset_s=None, anchors=len(walls))
+        elif wall_start is not None and start_clock == 'wall':
             align.update(method='wall_start', offset_s=wall_start)
-            offs = [wall_start]
+            offs = [lambda t, o=wall_start: t + o]
+        elif wall_start is not None and sim_start is not None and len(anchors) >= 2:
+            pts = [(0.0, wall_start)] + [(sa - sim_start, w) for sa, w in anchors if sa - sim_start > 0]
+            offs = [piecewise_map(pts)]
+            span = max(a[0] for a in pts)
+            rate = (pts[-1][1] - pts[0][1]) / span if span > 0 else None
+            align.update(method='sim_wall_anchors', offset_s=None, anchors=len(pts) - 1, sim_start_s=round(sim_start, 3),
+                         mean_rate_wall_per_sim=round(rate, 3) if rate else None)
+            if len(pts) < 3:
+                reasons.append('only %d sim/wall anchor line(s) for the recording clock; at least 2 are needed'
+                               % (len(pts) - 1))
+        elif wall_start is not None:
+            reasons.append('the recording runs on sim time (real-time factor not 1) and there are fewer than 2 '
+                           'TOOL_CONTACT / UNEXPECTED_CONTACT lines with a sim and a wall clock to map it; the '
+                           'sidecar start alone is not a clock')
+            offs = [lambda t, o=wall_start: t + o]
+            align.update(method='wall_start_unreliable', offset_s=wall_start)
         elif stage_win and n_force:
             fit = fit_offset(times, forces, stage_only, min_force_n)
             frac = fit['best'] / fit['n_force']
             offs, amb = _offset_candidates(fit['optima'], 0)
+            offs = [lambda t, o=o: t + o for o in offs]
             align.update(method='force_fit', offset_s=fit['optima'][0], inside_fraction=round(frac, 4),
                          ambiguity_s=round(amb, 2), chance_fraction=round(fit['chance'], 4))
             bursts = len(_intervals([(t, f) for t, f in zip(times, forces) if f > min_force_n], 2.0))
@@ -380,11 +437,11 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                                % (100 * frac, 100 * fit['chance']))
             notes.append('the recording clock is fitted to the stage windows (no wall-start sidecar)')
         elif stage_win:
-            offs = [0.0]  # no force to align: the offset cannot matter for force events, contact names still need it
+            offs = [lambda t: t]  # no force to align: the offset cannot matter for force events, contact names still need it
             if rows is not None:
                 reasons.append('no contact force to align the recording with the stage windows')
         else:
-            offs = [0.0]
+            offs = [lambda t: t]
         worst = None
         for o in offs:
             ev = tool_events(o)
@@ -393,8 +450,10 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                 worst = (key, ev, o)
         for e in worst[1]:
             add(**e)
-        if align['offset_s'] is None:
-            align['offset_s'] = worst[2]
+        unjudged = sum(1 for t, f in zip(times, forces) if f > min_force_n and worst[2](t) is None)
+        if unjudged:
+            align['unjudged_force_samples'] = unjudged
+            reasons.append('%d force sample(s) fall outside the recording clock anchors and were not judged' % unjudged)
         if len(offs) > 1:
             notes.append('count is the worst of %d candidate alignments' % len(offs))
     elif run_csv or contacts_csv:

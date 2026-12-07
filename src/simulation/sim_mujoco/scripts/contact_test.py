@@ -121,7 +121,7 @@ class ContactTest(Smoke):
         t0 = rows[0][0] if rows else 0.0
         if rows and getattr(self, 'wall_start', None):
             with open(path + '.start.json', 'w') as f:
-                json.dump({'wall_start': self.wall_start}, f)
+                json.dump({'wall_start': self.wall_start, 'clock': 'wall'}, f)
         with open(path, 'w') as f:
             f.write('t,x,y,z,force,active,tilt_deg\n')
             for t, x, y, z, tilt, fz, valve in rows:

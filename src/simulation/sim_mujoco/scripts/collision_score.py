@@ -50,14 +50,17 @@ def main(argv=None):
         print(f'collision_score: no manager.log, sim_launch.log or run.csv in {d}', file=sys.stderr)
         return 2
     wall_start = a.wall_start
+    start_clock = 'wall' if a.wall_start is not None else 'sim'  # a sidecar without a clock key is an old Gazebo one
     sidecar = os.path.join(d, 'run.csv.start.json')
     if wall_start is None and os.path.isfile(sidecar):
         with open(sidecar) as f:
-            wall_start = float(json.load(f)['wall_start'])
+            side = json.load(f)
+            wall_start = float(side['wall_start'])
+            start_clock = side.get('clock', 'sim')
     res = cs.score(cs.load_lines(mlog) if mlog else None, cs.load_lines(slog) if slog else None, csv_path, contacts,
                    target_regex=a.target_regex, allowed_stages=tuple(a.stages.split(',')),
                    stage_margin_s=a.stage_margin_s, min_force_n=a.min_force_n, step_s=a.step_s,
-                   max_collisions=a.max_collisions, wall_start=wall_start, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s)
+                   max_collisions=a.max_collisions, wall_start=wall_start, start_clock=start_clock, bridge_gap_s=a.bridge_gap_s, exit_trail_s=a.exit_trail_s)
     with open(a.out or os.path.join(d, 'collisions.json'), 'w') as f:
         f.write(cs.dumps(res) + '\n')
     if a.merge_verify:
