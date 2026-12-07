@@ -238,3 +238,8 @@ def test_verified_field_in_clean_run(tmp_path):
     res = S(MANAGER, SIM[:0] + ['x'], _write(tmp_path, burst(36, 72)), wall_start=W0)
     assert res['count'] == 0 and res['verified'] is True
     assert 'arm_links' in res['unmeasured']
+
+
+def test_face_of_knows_the_floor():
+    assert cs.face_of('room_floor_column_2_press') == 'room_floor'
+    assert cs.face_of('room_ceiling_contact') == 'room_ceiling' and cs.face_of('wall_column_4_press') is None

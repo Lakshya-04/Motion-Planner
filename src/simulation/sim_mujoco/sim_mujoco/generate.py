@@ -15,6 +15,7 @@ import sys
 import yaml
 
 from sim_mujoco.mjcf_generator import UrdfRobot, _rpy_matrix, urdf_to_mjcf
+from sim_mujoco.room_world import is_room_scene
 from sim_mujoco.wall_world import wall_world_geoms
 
 
@@ -133,7 +134,8 @@ def generate(profile_data, urdf_text, out_dir, scene=None, scene_offset=(0, 0, 0
              base_motion=False, floor=True, **options):
     """Write `out_dir/robot.xml`; returns (path, list of skipped scene objects).
 
-    floor        a visual-only floor (no contacts) so the viewer shows a ground; default on here
+    floor        a visual-only floor (no contacts) so the viewer shows a ground; default on here.
+                 A room scene (room_world.py) brings its own collision floor and turns this off
     base_motion  True adds the planar base joints (x, y, yaw) driven from /cmd_vel; off by default.
     """
     if base_motion:
@@ -142,6 +144,8 @@ def generate(profile_data, urdf_text, out_dir, scene=None, scene_offset=(0, 0, 0
     geoms, skipped = [], []
     if scene:
         geoms, _, skipped = wall_world_geoms(scene, scene_offset, thickness)
+        if is_room_scene(scene):
+            floor = False   # the room has its own collision floor; the visual-only one would sit inside it
     path = urdf_to_mjcf(
         urdf_text, out_dir, home=profile_data.get('home'), commanded=command_joints(profile_data),
         ft_link=frames.get('tool_mount', 'tool_mount_link'), tcp_link=frames.get('tcp', 'tcp_link'),
