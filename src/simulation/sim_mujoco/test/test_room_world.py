@@ -243,7 +243,7 @@ def test_a_body_dropped_into_any_face_is_reported_as_touching_that_face(tmp_path
 
 
 # ------------------------------------------------------------------ the runner script
-def test_run_room_pass_is_installed_parses_and_uses_the_scorer_with_the_room_file():
+def test_run_room_pass_is_installed_parses_and_uses_the_scorer():
     import os
     import subprocess
     script = HERE.parent / 'scripts' / 'run_room_pass.sh'
@@ -252,6 +252,6 @@ def test_run_room_pass_is_installed_parses_and_uses_the_scorer_with_the_room_fil
     assert 'scripts/run_room_pass.sh' in (HERE.parent / 'CMakeLists.txt').read_text()
     text = script.read_text()
     for needle in ('make_scenario_scene.py', 'room_scene.json', 'room_walls.pcd', 'collision_score.py',
-                   '--room-pass "$OUT/data/room_pass.json"', 'ROOM_RUN_CMD', 'scene:=$ROOM_SCENE_JSON'):
+                   'ROOM_RUN_CMD', 'scene:=$ROOM_SCENE_JSON'):
         assert needle in text, needle
     assert '/home/' not in text

@@ -291,6 +291,36 @@ keeps the old behaviour). The default pose `0 -2.4 1.6 0 0.11 1.38` is 2.4 m to 
 starting at y = 0.3 a pose further back may be wanted. Rendering was checked only through the generated world (unit tests), not
 filmed in a run.
 
+### Filming a run (`MULTI_STAND_FILM=1`)
+
+Opt-in, headless, no GPU needed beyond what the colour camera already uses (ogre2 software rendering). Chosen over replaying
+joint states in another renderer because the film is then the Gazebo scene itself (wall, room, contacts of the real physics), and the camera,
+bridge and PNG writer already exist (`capture_still.py` ran in the sim image); nothing new has to load the URDF meshes elsewhere.
+
+`MULTI_STAND_FILM=1 run_multi_stand_pass.sh` turns the camera on as a static world camera (`rgb_camera_frame:=world`, 960 x 540, 2 Hz,
+default pose `-2.6 -1.8 2.0 0 0.18 0.62`: back and to the right of the spawn point, looking at the middle of the patch; `GZ_PASS_CAMERA_POSE`
+overrides it, `GZ_PASS_FILM_SIZE`, `GZ_PASS_FILM_EVERY`) and starts `film_record.py`, which keeps one frame per
+`GZ_PASS_FILM_EVERY` sim seconds (default 2, taken from the image stamp, so a slow real-time factor does not change the film) as
+`OUT/run_film.frames/NNNNN.png` and writes `OUT/run_film.json` (frame list with sim times) when the pass ends. PNG, zlib only: the sim
+image has neither ffmpeg nor an imaging library. A 960 x 540 PNG is a few hundred kB, so a long pass is some hundreds of MB; delete the frames after encoding.
+
+Turn it into video on a host with ffmpeg (ROS-free):
+
+```bash
+film_encode.py OUT/run_film.json --out run.mp4 --gif run.gif      # mp4 at 12 fps (x24 real time with the default 2 s), gif 560 px, 6 fps
+```
+
+The gif shrinks palette, then frame rate, then width until it is at most `--gif-max-mb` (default 4). `docker/tools/media_gate.py RUN_DIR` prints PASS only for a run whose `verify_result.json` has `passed_overall` true,
+`coverage_percent` >= 80 (`--min-coverage`) and a `collisions` block with `count` 0, `verified` true and `unmeasured` empty
+(entries accepted one by one with `--allow-unmeasured NAME`, default none). A missing block fails (not proven collision-free), and a FAIL
+prints every reason, including the scorer's `unverified_reasons`. Use it before a film goes into the README.
+
+Not verified: no pass has been filmed yet. The default camera pose was worked out by hand from the wall (x 0.915, patch from
+y 0.3) and the spawn point, not checked in a frame (the arm and the base may be partly out of view or occluded by the wall at the
+far stands; adjust `GZ_PASS_CAMERA_POSE`). The frame size, the ogre2 render cost at 2 Hz during a full pass (it may slow the sim's real-time
+factor) and the disk use are not measured. The frame path (`film_record.py`) has no unit test (it needs rclpy and a camera);
+`film_encode.py` and `media_gate.py` have.
+
 **`arm_meshes` (default `true`).** gz resolves the description's `model://ur_description/...` URIs through `GZ_SIM_RESOURCE_PATH`;
 the launch file now adds the `ur_description` share to it by default (a warning if the package is missing). Before, gz could not
 find the UR meshes (an error per link), so the arm had NO visual and NO collision geometry (only the lift, the sensor link and the

@@ -46,7 +46,7 @@ Behaviour of `computeStep`:
   removed, so with unit weights and row scales the null-space part moves the tool by at most
   `rank_tolerance` times its size, also while the task damping is active (task tracking is damped,
   null-space motion is not). Directions below the tolerance are rank-deficient and left free. Costs: `JointCenteringCost`,
-  `LimitAvoidanceCost` (weighted, zone at the ends), `JointEndBiasCost` (keeps one joint, e.g. a lift,
+  `LimitAvoidanceCost` (weighted, zone at the ends), `JointPostureCost` (pulls towards a settable joint target, speed-limited; used by `CartesianTracker::setPostureTarget` with `TrackerParams::posture`), `JointEndBiasCost` (keeps one joint, e.g. a lift,
   away from its ends); add your own by deriving `NullSpaceCost`.
 - Velocity limits: the whole task part is scaled by one factor so the worst joint reaches its limit
   (direction kept); the null-space part is then cut to what still fits.
@@ -128,8 +128,8 @@ const auto next = diff_ik_core::integrate(q, qd, r.qd, dt, lim);
 
 ## Tests
 
-Seven gtest executables (`normal_force_regulator_test` for `normal_force_regulator.hpp`, a force-error PI on the contact normal with filter, deadband, clamps, gate and release; see `docs/ft_sensing.md`; `jacobian_quality_test`, `diff_ik_test`, `pose_error_test`,
-`tool_correction_test`, `cartesian_tracker_test`, `diff_ik_alloc_test`) with a generic DH chain helper in `test/chain_helper.hpp` (analytic geometric Jacobian, checked
+Eight gtest executables (`normal_force_regulator_test` for `normal_force_regulator.hpp`, a force-error PI on the contact normal with filter, deadband, clamps, gate and release; see `docs/ft_sensing.md`; `jacobian_quality_test`, `diff_ik_test`, `pose_error_test`,
+`tool_correction_test`, `cartesian_tracker_test`, `posture_test`, `diff_ik_alloc_test`) with a generic DH chain helper in `test/chain_helper.hpp` (analytic geometric Jacobian, checked
 against finite differences): planar 2R and 3R against the analytic inverse, spatial 6R and 7R,
 self-motion that leaves the twist unchanged, a path through a singularity (bounded joint velocity,
 stops), uniform scaling that keeps the direction, limits never exceeded over random

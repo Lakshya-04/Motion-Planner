@@ -56,6 +56,8 @@ planner. A shuffled order shows the excess in the tests, so a regression would b
 - **Order.** Wall stands first (nearest neighbour from the start, then 2-opt), then the floor, then the ceiling stands.
 - **Accounting.** The strokes (the cartesian segments) of every column are replayed on the full patch raster with `CoverageVerifier`; `covered_percent` is per patch, plus `min_covered_percent` for the room.
 
+Success needs every patch planned, owned once and covered to `required_coverage_percent` (default 99.9). A sliver of a column (under half a cell) is absorbed by the neighbouring column, and a corner stand is used only at a convex corner.
+
 Tested on a 4 x 3 m room with a 2.6 m ceiling and a 1.1 m arm on a 0 to 1.5 m lift (`room_coverage_test`): all five faces planned, every patch at least 99.9 percent covered by the planned strokes, every stand at least 0.45 m inside the walls, ceiling tiles within the stated reach, corner stands save wall stands, a pillar obstacle is avoided, an arm too short for the ceiling is reported. `planHorizontalStands` in the reachability core takes the same footprint check (`StandFootprint`) for a caller that uses the RM4D map instead of the parametric reach.
 
 Not covered: obstacles on a patch (a window, a door), the base path and base collisions between stands, an arm base offset from the base centre, non-box obstacles, and any simulator or hardware run. The manager does not call it yet.

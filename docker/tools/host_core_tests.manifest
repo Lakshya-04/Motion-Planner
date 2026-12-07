@@ -55,6 +55,7 @@ test | diff_ik_test | diff_ik_core | src/control/diff_ik_core/test/diff_ik_test.
 test | joint_impedance_test | joint_impedance_core | src/control/joint_impedance_core/test/joint_impedance_test.cpp | 
 test | gravity_model_test | gravity_core | src/control/gravity_core/test/gravity_model_test.cpp | 
 test | jacobian_quality_test | diff_ik_core | src/control/diff_ik_core/test/jacobian_quality_test.cpp | 
+test | posture_test | diff_ik_core | src/control/diff_ik_core/test/posture_test.cpp |
 test | normal_force_regulator_test | diff_ik_core | src/control/diff_ik_core/test/normal_force_regulator_test.cpp |
 test | pose_error_test | diff_ik_core | src/control/diff_ik_core/test/pose_error_test.cpp |
 test | tool_correction_test | diff_ik_core | src/control/diff_ik_core/test/tool_correction_test.cpp |

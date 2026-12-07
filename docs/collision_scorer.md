@@ -6,7 +6,7 @@ Code: `src/simulation/sim_mujoco/sim_mujoco/collision_score.py` (no ROS), CLI `s
 
 ## What counts
 
-Allowed: the tool pad on the target surface (name regex `--target-regex`, default `^wall_0`) while the manager runs a
+Allowed: the tool pad on the target surface (the room face named in the segment label, `room_east|north|west|south|ceiling`, else `--target-regex`, e.g. `^wall_0` for the single wall; with neither the target is unknown and the score is not verified) while the manager runs a
 contact-stage segment: `contact`, `press`, `connector`, `retract`, `unload` (`--stages`). The stage windows come from the
 manager log (`segment_exec ... execution_ms=`); a retract or unload window is extended by `--exit-trail-s` (3 s) because
 the pad leaves the wall after the manager's short execution time, windows closer than `--bridge-gap-s` (5 s) are one
@@ -36,22 +36,25 @@ Both multi-stand pass scripts run it after the score and fail the pass on a coll
 `MULTI_STAND_MAX_COLLISIONS` (default 0). The MuJoCo plugin writes its contact summaries when it shuts down, after the
 pass script scored; run the CLI again on the output directory for the step counts and durations.
 
-## Rooms: the allowed target follows the segment
+## Verified
 
-With several surfaces (an enclosed room, `docs/sim_mujoco.md` "Enclosed room") the pad may touch only the face a segment works on.
-`collision_score.py --room-pass room_pass.json` (found in `RUN_DIR` or `RUN_DIR/data`) reads the face names and builds one rule per
-face: a segment label containing the face name as a word (`room_east_column_3_press`) or `patch_<id>` / `face_<id>` / `surface_<id>`
-allows `^room_<face>(_\d+)?$`. `--target-rule LABEL_RE=TARGET_RE` adds rules in front. A label naming no face, or two, allows any face
-of the room (the force-outside-stage check still applies). The MuJoCo `UNEXPECTED_CONTACT` pair now names the world geom
-(`arm_forearm_link <-> world:room_ceiling`), so a link on the ceiling and on a wall are two events; links, lift and base against any
-face are collisions in every segment. Tested on synthetic logs only (`test_collision_score.py`).
+`collisions.verified` is false, with `unverified_reasons`, when the count rests on something unchecked: no manager log
+or no contact-stage segment (then nothing is allowed and all force above `--min-force-n` counts), a stage that names no
+face and no `--target-regex`, an empty recording, or a recording clock that is only fitted and not trustworthy. The CLI
+then exits 3 (`--allow-unverified` returns 0); `passed_overall` in the verify result needs `verified`. `unmeasured` lists
+contact classes the inputs cannot see (`arm_links` without a MuJoCo contact summary or in Gazebo); it does not change
+`verified`, so a consumer that needs arm contacts must check it is empty.
 
-## Clock fit
+## Clock
 
-The logs are wall clock, the CSVs seconds from the first sample. The scorer shifts the CSV so that most force samples
-fall inside the stage windows and reports `alignment.inside_fraction`. The fit is made on the same windows it then
-judges against, so a high fraction proves the windows are consistent with the force, not that nothing touched outside
-them; a fraction under 0.8 adds a note.
+The logs are wall clock, the CSVs seconds from the first sample. Both recorders write `run.csv.start.json`
+(`{"wall_start": ...}`, wall clock of t = 0); the scorer uses it and fits nothing. MuJoCo `TOOL_CONTACT` lines carry wall
+time themselves and are judged against the stage windows directly (a touch of the target outside a stage is an event even
+at 0.1 N; the force-trace check is kept because the plugin logs onsets only). Without the sidecar (older runs) the
+scorer falls back to a fit: all tied best shifts are kept, the worst case is scored, and the result is verified only if
+there are at least 3 force bursts, the tied shifts span under 4 s, at least 90 percent of the force lies inside the
+windows and that is 25 points above what a random shift gives. Gazebo runs on sim time; the sidecar is wall clock at the
+first sample, so a real-time factor far from 1 skews long runs.
 
 ## Simulator support and gaps
 
@@ -64,12 +67,12 @@ Gazebo: the recorder's `run.csv.contacts.csv` has what the tool touches and the 
 There is no contact log for arm links, lift or base, so those are not measured in Gazebo (the scorer says so in
 `notes`). A cheap fix is a Gazebo contact sensor on every robot collision and a bridge to a recorder; not done here.
 
-## Existing runs (read only)
+## Existing runs (read only, no sidecar, so the clock is fitted)
 
-| run | count | what |
-|---|---|---|
-| MuJoCo `ct5-ng-s02_out_keep` | 2 | self contact `arm_forearm_link <-> lift_stage_2_link` and `arm_forearm_link <-> tool_mount_link` |
-| MuJoCo `ct4-ng-s02_out` | 0 | no contact lines; 100 percent of the force inside stage windows |
-| Gazebo `gazebo-ng-onewall7_out` | 0 | tool only; arm links not measured |
+| run | count | verified | what |
+|---|---|---|---|
+| MuJoCo `ct5-ng-s02_out_keep` | 3 | no | two self contacts (`arm_forearm_link` against `lift_stage_2_link` and `tool_mount_link`), plus 74 N on the target with no contact stage in the log |
+| MuJoCo `ct4-ng-s02_out` | 0 | no | clock fit ambiguous (8 s) |
+| Gazebo `gazebo-ng-onewall7_out` | 0 | no | only 2 force bursts to fit; arm links not measured |
 
-`ct5-ng-s02_out_keep` has no contact force, so the stage windows are not fitted there. Those logs predate `TOOL_CONTACT`.
+None of these outputs predates a recorder sidecar by design; reruns write it.

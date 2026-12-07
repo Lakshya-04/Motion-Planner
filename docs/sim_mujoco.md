@@ -1390,7 +1390,7 @@ template for what it starts. That command is the other branch's work (the multi-
 | `room_world.xml` | the MuJoCo `<worldbody>` fragment of the same boxes (what the sim builds from `room_scene.json`) |
 | `stands.json` | the planner's stands moved to odom (with `--stands`) |
 | `room_frame/` | what `scenario_sync.room gen` wrote, in the room frame, untouched |
-| `room_pass.json` | face names, spawn, the room -> odom transform; read by `collision_score.py` |
+| `room_pass.json` | face names, spawn, the room -> odom transform |
 
 **Frame.** The sim's odom frame is the robot's start pose, so a robot that starts at `(x, y, yaw)` in the room needs the room
 moved by the inverse. `room_world.to_spawn_frame` does it for the scene, `transform_pcd` for the cloud, `transform_stands` for the
@@ -1411,24 +1411,15 @@ collision on every scan). The generator's visual-only checker floor is switched 
 a link on the ceiling, floor or any wall; but it named the world side just `world`, so a link on the ceiling and the same link
 on a wall were one pair, reported once. The world side now carries the geom: `arm_forearm_link <-> world:room_ceiling`
 (`test_mujoco_sim.cpp` updated; the C++ edit was not compiled here). `TOOL_CONTACT` (the tool against a world geom) already names
-the geom. `collision_score.py` now takes the allowed target per segment:
-
-- `--room-pass room_pass.json` (found automatically in `RUN_DIR` or `RUN_DIR/data`): the tool may touch only the face the segment
-  names. A manager segment label that contains a face name as a word (`room_east_column_3_press`, `ceiling_tile_2_contact`) or
-  `patch_<id>` / `face_<id>` / `surface_<id>` with the face's id allows `^room_<face>(_\d+)?$` (a wall piece cut by an opening is
-  `room_east_1`) and nothing else. The tool on the ceiling during an east-wall segment, or on the floor, is a `tool_non_target`
-  collision. A label that names no face or two faces (ambiguous) allows any face of the room, and the existing force-outside-the-stage
-  check still applies to it.
-- `--target-rule 'LABEL_RE=TARGET_RE'` (repeatable, before the room's rules) for another label convention; `--target-regex` is the
-  fallback target (default `^wall_0`; with a room, any face).
-- A link, the lift or the base against any face is a collision whatever the segment.
-
-Without `--room-pass` and `--target-rule` nothing changes (the single `--target-regex`).
+the geom. `collision_score.py` (docs/collision_scorer.md) takes the allowed target per segment from the manager's segment label: a label
+containing `room_<face>` (`room_east_contact`) allows that face only, so the tool on the ceiling during an east-wall segment is a
+collision; a label naming no face falls back to `--target-regex`. Links, lift and base against any face are collisions. The face
+names `room_east`, `room_north`, `room_west`, `room_south`, `room_ceiling`, `room_floor` are the geom names built here.
 
 ### Unverified
 
-- No simulator ran. The segment label convention of the multi-face manager does not exist yet; the rules above assume the label
-  carries the face name or `patch_<id>`. Check `manager.log` of the first room run and use `--target-rule` if it does not.
+- No simulator ran. The scorer reads the face from the segment label (`room_<face>`); check `manager.log` of the first room run that the multi-face
+  manager's labels carry it.
 - The implicit floor was tested against a small test arm only. Whether the real robot's base or wheels touch it (a 2 mm gap) was not
   checked: the idle run answers it (`UNEXPECTED_CONTACT ... world:room_floor` in `sim_launch.log`).
 - The stands JSON (`{"stands": [{"x", "y", "yaw", "faces"}]}`) is a format this change defines; `planRoomCoverage` has no serializer.

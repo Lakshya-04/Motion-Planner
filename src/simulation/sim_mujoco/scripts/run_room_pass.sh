@@ -1,6 +1,6 @@
 #!/bin/bash
 # Enclosed-room run in the MuJoCo sim: floor, 4 walls and ceiling, the robot spawned inside, the room in MoveIt's planning
-# scene, the contact log scored per face (docs/sim_mujoco.md "Enclosed room"). Mirrors the Gazebo room pass; both read the same
+# scene, the contact log scored per face (collision_score.py reads the face from the segment label, room_<face>; docs/sim_mujoco.md "Enclosed room"). Mirrors the Gazebo room pass; both read the same
 # room spec (scenario_sync.room) and the room planner's stands.
 #
 #   ROOM_SPEC=room.yaml      scenario_sync room spec (default: its default room, 4.0 x 3.0 x 2.6 m, no floor face)
@@ -77,7 +77,7 @@ stop_all
 # the plugin writes its contact summaries (steps, depth, peak force per pair) when the sim shuts down, so score after it
 echo "unexpected contacts (new pairs): $(grep -c 'UNEXPECTED_CONTACT t=' "$OUT/sim_launch.log" 2>/dev/null || true)"
 grep -h "UNEXPECTED_CONTACT t=\|TOOL_CONTACT t=" "$OUT/sim_launch.log" 2>/dev/null | cut -c1-220 | head -20
-python3 "$LIB/collision_score.py" "$OUT" --room-pass "$OUT/data/room_pass.json" --max-collisions "${ROOM_MAX_COLLISIONS:-0}" --merge-verify
+python3 "$LIB/collision_score.py" "$OUT" --max-collisions "${ROOM_MAX_COLLISIONS:-0}" --merge-verify
 CS=$?
 echo "collision score exit code $CS (collisions.json in $OUT)"
 [ $RC -ne 0 ] && exit $RC
