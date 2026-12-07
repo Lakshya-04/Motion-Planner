@@ -47,14 +47,21 @@ contact classes the inputs cannot see (`arm_links` without a MuJoCo contact summ
 
 ## Clock
 
-The logs are wall clock, the CSVs seconds from the first sample. Both recorders write `run.csv.start.json`
-(`{"wall_start": ...}`, wall clock of t = 0); the scorer uses it and fits nothing. MuJoCo `TOOL_CONTACT` lines carry wall
-time themselves and are judged against the stage windows directly (a touch of the target outside a stage is an event even
-at 0.1 N; the force-trace check is kept because the plugin logs onsets only). Without the sidecar (older runs) the
-scorer falls back to a fit: all tied best shifts are kept, the worst case is scored, and the result is verified only if
-there are at least 3 force bursts, the tied shifts span under 4 s, at least 90 percent of the force lies inside the
-windows and that is 25 points above what a random shift gives. Gazebo runs on sim time; the sidecar is wall clock at the
-first sample, so a real-time factor far from 1 skews long runs.
+The logs are wall clock, the CSVs seconds from the first sample. In MuJoCo the recording seconds are wall seconds;
+Gazebo's are sim seconds and the real-time factor is not 1 and not constant (a real run ran at about 0.2 to 0.3).
+So, in order:
+
+1. a per-sample `wall` column in `run.csv.contacts.csv` (the Gazebo recorder writes it): the clock is measured;
+2. `run.csv.start.json` with `"clock": "wall"` (MuJoCo recorder): one shift, rate 1;
+3. `"clock": "sim"` (Gazebo, and any sidecar without a clock key): a piecewise-linear map through the sidecar start and
+   the `TOOL_CONTACT` / `UNEXPECTED_CONTACT` lines, which carry a sim `t=` and a wall stamp (recording time is the sim
+   time minus the sim time of the first contact row). It needs at least 2 such lines; force samples after the last
+   anchor are not judged and make the score unverified; the sidecar alone is not a clock;
+4. nothing of the above: a fit to the stage windows (all tied shifts kept, worst case scored, verified only if there are
+   at least 3 force bursts, the tied shifts span under 4 s, at least 90 percent of the force is inside the windows and
+   that is 25 points above chance).
+
+MuJoCo `TOOL_CONTACT` lines carry wall time themselves and are judged against the stage windows directly.
 
 ## Simulator support and gaps
 
