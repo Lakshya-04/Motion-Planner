@@ -888,6 +888,22 @@ pose so nothing is left out), `dock_ik_continuity` defaults to true in the room 
 lift cap 0.795 m); the plan is still complete (12 stands, 7 on the ceiling). All three are inferences from the log and the kinematics, not tested in the simulator; the lift can
 still rise past the cap during a piece (nothing bounds it there), and one failed piece stalls its stand as before.
 
+Fourth Gazebo run (`gazebo-room4`, 0.4 m pieces, dock continuity on, gap 0.7): 3.7 % of the band (2.6 % of the whole faces): north 20.3 % of its band cells,
+east, west, south and ceiling 0. Counts from the manager log: contact 23 completed and 16 partial, approach 19 completed and 117 failed, retract 16 completed, 13
+failed and 9 partial, prime_continuity 17 completed and 14 failed, stow 264 failed, final "23 done, 0 partial, 841 failed". What happened: stand 0 ran columns 0 to 28
+(pieces) with the lift rising by about the piece length at every rising piece (dock at lift 0.75 to 0.83, end of the piece at 1.10 to 1.16); at column 29 the
+retract ended with `arm_upper_arm_link <-> lift_carriage_link` in collision at lift 1.155 (arm base z 2.33), after which every start state was refused: columns 29
+to 35 failed in about 5 ms per attempt (the truncation list at the live state is `<octomap> <-> arm_shoulder_link`, `arm_upper_arm_link`, `tool_mount_link`,
+and the self pair), the stow after stand 0 failed with the wall removed from the scene as well (so what refuses the start state is the self collision, which the
+wall-out retry cannot remove), the recovery jog was refused ("the good state is too far away for a jog": wrist 3 was at 4.71 rad against 0.0 in the stow pose, the
+limit is 2.5 rad, the other joints are at most 2.2 rad away) and stands 1 to 11 were "not reached (could not stow the arm for the drive)". Changes: the
+recovery jog limit is 5.0 rad and its speed 0.3 in the room pass (`ROOM_PASS_JOG_MAX_RAD`, `ROOM_PASS_JOG_SPEED`; the straight joint-space line from that state to the stow pose
+is not collision checked, whether it is free is the next run's question); the dock may use only the lift stroke that is left after one piece (cap minus the piece
+length, 0.795 - 0.4 = 0.395 m in the default room), so the end of a rising piece stays under the cap; and after 4 failed columns in a row a stand is given up
+(`stand_abort_after_failed_columns`, `ROOM_PASS_STAND_ABORT`), its remaining columns counted failed and skipped, instead of 5 ms retries column after column.
+What is not known: whether a dock at a lift of 0.395 m can reach the top rows (a dock failure would then be reported per column, not hidden), and whether the jog
+gets the arm out of that pose without a collision of its own.
+
 Unverified, in the order the first run will probably show them:
 
 - Ceiling: the tool pointing up with the lift raised, the dock IK and approach/retract along z, the stow from a raised-arm pose, and the arm's clearance to the slab are all unrun. The planner assumes the arm base 0.7 m below the ceiling plane (`ROOM_PASS_CEILING_GAP`); the manager does not itself keep the shoulder or the folded arm under the slab, only the scorer measures it. The ceiling stands are parametric (no RM4D map). A ceiling stand's base yaw is 0.
