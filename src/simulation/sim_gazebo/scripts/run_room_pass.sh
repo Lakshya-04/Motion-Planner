@@ -31,6 +31,8 @@
 #   ROOM_PASS_CEILING_GAP=0.7        the arm base (lift + 1.17 m) stays this far below the ceiling plane: the lift stroke is cut to it (default 1.5 m becomes
 #                                    0.795 m in the default room). Third Gazebo run: strokes ended at lift 0.97 to 1.06 m with the shoulder link (origin 0.18 m above
 #                                    the arm base), upper arm and forearm (elbow at z 2.48) against the scene's ceiling plane (2.57 m); 0.5 m was too little
+#   ROOM_PASS_TRAVEL_TOL=0.3         after a stow the arm must be within this many rad (any joint) of the travel pose, else it is jogged there (manager travel_pose_tolerance_rad,
+#                                    0 = off). Run 5: stands 1 to 3 'arrived' with the elbow at -1.59 instead of +1.4..1.55 and the tool at z 2.685, through the ceiling plane
 #   ROOM_PASS_STAND_ABORT=4          after this many columns in a row that failed at one stand, give up the rest of the stand (reported as failed columns) and
 #                                    go on to the next stand (manager stand_abort_after_failed_columns, 0 = try every column)
 #   ROOM_PASS_JOG_MAX_RAD=5.0 / _JOG_SPEED=0.3   the recovery jog toward the stow pose may move a joint this far (rad) and this fast: a wrist that had turned
@@ -47,7 +49,10 @@
 #                                    corner circle is 0.54 m. 0.35 put the base front edge on the wall face (first Gazebo run: every plan from there collided with the scene); ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
 #   ROOM_PASS_REQUIRED_PERCENT=99.9  planned coverage every face needs for the plan to count as complete. The first Gazebo run's plan had 99.68 to 99.76 % on
 #                                    the walls (a sliver one 1 cm raster cell wide, at the 0.35 m footprint); lowering it is explicit, ALLOW_PARTIAL=1 is the blunt switch
-#   ROOM_PASS_CORNERS=0              1 (default) = corner stands serve the end columns of two walls; 0 = each wall takes its own
+#   ROOM_PASS_TIMEOUT=36000          wall-clock seconds the goal may run (the client, the recorder and the joint log follow it, +600 s). Measured in run 5: about 17 s of
+#                                    non-stroke time per 0.4 m piece against 21 s of stroke at 0.02 m/s; the whole room is about 860 pieces: plan 864 pieces, 341 m of strokes: 17000 s of stroke at 0.02 m/s and about 14700 s of overhead if every piece works, so 6 h is not enough, see docs/sim_gazebo.md "Time budget"
+#   ROOM_PASS_CORNERS=0              0 (default) = every stand faces its wall; 1 = corner stands (diagonal) serve the end columns of two walls. Room run 5: the stowed arm of a
+#                                    diagonal corner stand reached into the corner (tcp 1.8 cm from the scene plane), every approach there failed; 0 gives 13 instead of 12 stands
 #   ROOM_PASS_ALLOW_PARTIAL=1        run even when the plan does not cover every face (the accounts say which); default stops
 #   ROOM_PASS_SCENE_STEP=0.01        grid step of the per-stand scene clouds and ROOM_PASS_OCTOMAP_RES=0.01 the octomap resolution
 #                                    (the step must not exceed the resolution or the octomap has holes)
@@ -74,6 +79,7 @@ WORLD_SDF=room.sdf; CEIL_PLAN=(--include-ceiling --ceiling-gap "${ROOM_PASS_CEIL
 if [ "$CEILING" = 0 ]; then WORLD_SDF=room_walls.sdf; CEIL_PLAN=(); CEIL_SCENE=(); fi
 SCENE_STEP=${ROOM_PASS_SCENE_STEP:-0.01}
 OCTO_RES=${ROOM_PASS_OCTOMAP_RES:-0.01}
+TIMEOUT_S=${ROOM_PASS_TIMEOUT:-36000}   # the goal, the client and the recorder; room run 5 was cut by the old fixed 6800 s at stand 7 of 12
 
 case "${MULTI_STAND_LAUNCH_ARGS:-}" in
   *link_contacts_self_collide:=true*) echo "run_room_pass.sh: link_contacts_self_collide:=true crashes gz sim (the lift stages overlap by design, an ODE aabb assertion); leave it at its default (false)"; exit 2 ;;
@@ -114,7 +120,7 @@ ros2 run coverage_planner room_plan_tool --scene "$ROOM_DIR/plan/room_scene.json
   --mount-z 1.17 --footprint "${ROOM_PASS_FOOTPRINT:-0.55}" --clearance "${ROOM_PASS_CLEARANCE:-0.10}" \
   --required-percent "${ROOM_PASS_REQUIRED_PERCENT:-99.9}" \
   --swath "${MULTI_STAND_SWATH:-0.14}" --overlap "${MULTI_STAND_OVERLAP:-15.0}" --tool-yaw "${MULTI_STAND_TOOL_YAW:--90.0}" \
-  $([ "${ROOM_PASS_CORNERS:-1}" = 0 ] && echo --no-corners) | tee "$OUT/room_plan.log"
+  $([ "${ROOM_PASS_CORNERS:-0}" = 0 ] && echo --no-corners) | tee "$OUT/room_plan.log"
 PRC=${PIPESTATUS[0]}
 if [ $PRC -ne 0 ] && [ "${ROOM_PASS_ALLOW_PARTIAL:-0}" != 1 ]; then
   echo "the room plan is not complete (exit $PRC, see $OUT/room_plan.log); ROOM_PASS_ALLOW_PARTIAL=1 runs it anyway"
@@ -131,7 +137,7 @@ python3 -m scenario_sync.room_gz stand-scenes "${ROOM_ARGS[@]}" "$OUT/scenes" "$
 SCENE0=$OUT/scenes/scene_stand_0.pcd
 
 summary_line() {
-  echo "room knobs: sim=gazebo profile=$GZ_PROFILE room=${ROOM_PASS_ROOM:-default} pad=$PAD z_band=${Z_LO}..${Z_HI} corners=${ROOM_PASS_CORNERS:-1} ceiling=$CEILING" \
+  echo "room knobs: sim=gazebo profile=$GZ_PROFILE room=${ROOM_PASS_ROOM:-default} pad=$PAD z_band=${Z_LO}..${Z_HI} corners=${ROOM_PASS_CORNERS:-0} ceiling=$CEILING" \
     "arm_reach=${MULTI_STAND_ARM_REACH:-1.3} lift_stroke=${MULTI_STAND_LIFT_STROKE:-1.5} swath=${MULTI_STAND_SWATH:-0.14} speed=${MULTI_STAND_SPEED:-0.01}" \
     "scene_step=$SCENE_STEP octomap_res=$OCTO_RES position_gain=${GZ_POSITION_GAIN:-0.1} out=$OUT"
 }
@@ -174,6 +180,7 @@ manipulation_manager:
     dock_ik_lift_joint: 0
     dock_ik_lift_min_m: 0.0
     dock_ik_lift_max_m: $LIFT_DOCK
+    travel_pose_tolerance_rad: ${ROOM_PASS_TRAVEL_TOL:-0.3}
     stand_abort_after_failed_columns: ${ROOM_PASS_STAND_ABORT:-4}
     recovery_jog_max_rad: ${ROOM_PASS_JOG_MAX_RAD:-5.0}
     recovery_jog_speed: ${ROOM_PASS_JOG_SPEED:-0.3}
@@ -188,7 +195,7 @@ ${MULTI_STAND_MANAGER_EXTRA:-}
 YAML
 
 # the tool point in the world frame, for room_verify.py (the wall json of the recorder is the single-wall score's, unused here)
-python3 "$PKG/lib/sim_gazebo/record_run.py" --record "$REC" --timeout 7200 --frame odom --wall-x 0.0 \
+python3 "$PKG/lib/sim_gazebo/record_run.py" --record "$REC" --timeout $((TIMEOUT_S + 600)) --frame odom --wall-x 0.0 \
   --wall-y 0.0 1.0 --wall-z 0.0 1.0 > "$OUT/record.log" 2>&1 &
 REC_PID=$!
 sleep 40   # gz, controllers and move_group up
@@ -197,11 +204,11 @@ gz_stills
 # 5. the first scene (the stand arrival loads the stand's own from then on)
 timeout 300 ros2 run motion_planner_moveit world_model_loader_node --ros-args \
   -p point_cloud_path:=$SCENE0 -p frame_id:=odom -p octomap_resolution:=$OCTO_RES > "$OUT/world_model.log" 2>&1
-[ "${GZ_PASS_JOINT_LOG:-0}" = 1 ] && gz_start joint_track_log python3 "$PKG/lib/sim_gazebo/joint_track_log.py" --out "$OUT/joint_track.csv" --timeout 7200
+[ "${GZ_PASS_JOINT_LOG:-0}" = 1 ] && gz_start joint_track_log python3 "$PKG/lib/sim_gazebo/joint_track_log.py" --out "$OUT/joint_track.csv" --timeout $((TIMEOUT_S + 600))
 gz_start manager ros2 launch manipulation_manager manipulation_manager.launch.py hardware:=jtac_mock profile:=ur10e_telescopic \
   use_sim_time:=true params_file:=$OUT/manager.yaml "$@"
 sleep 10   # the manager's TF listener needs a few seconds of /tf before the goal
-timeout 7000 python3 -u "$PKG/lib/sim_gazebo/execute_coverage_client.py" --multi-stand --coverage "$ROOM_PLAN" --timeout 6800 | tee "$OUT/client.log"
+timeout $((TIMEOUT_S + 200)) python3 -u "$PKG/lib/sim_gazebo/execute_coverage_client.py" --multi-stand --coverage "$ROOM_PLAN" --timeout "$TIMEOUT_S" | tee "$OUT/client.log"
 RC=${PIPESTATUS[0]}
 echo "client exit code $RC (logs in $OUT)"
 grep -E "room stand|stand [0-9]+:|arrived|not reached|contact success|dock failed|retract failed|stow|canceled|room mode" "$OUT/manager.log" | cut -c1-200

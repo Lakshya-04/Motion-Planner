@@ -904,6 +904,33 @@ length, 0.795 - 0.4 = 0.395 m in the default room), so the end of a rising piece
 What is not known: whether a dock at a lift of 0.395 m can reach the top rows (a dock failure would then be reported per column, not hidden), and whether the jog
 gets the arm out of that pose without a collision of its own.
 
+Fifth Gazebo run (`gazebo-room5`, #354, 12 stands, stopped by the client's fixed 6800 s at stand 7): east 36.7 %, north 21.6 %, west 0 %, south 0 %, ceiling 12.6 % of
+their band cells (13.5 % of the band, 9.5 % of the whole faces). Stand timeline (wall clock): stand 0 north 1542 s, 1 east corner 639 s, 2 east corner 3362 s, 3 south
+270 s, 4 west corner 54 s, 5 north corner 35 s, 6 ceiling 788 s, 7 ceiling cut off; no stand "not reached". Question 1, why stands 1, 3, 4, 5 got nothing: yes, the stand abort
+fired at every stand from 1 to 6 ("4 columns in a row failed, giving up its remaining 116 / 74 / 32 / 116 / 142 / 8"), and what failed was the approach planning from the arrival
+state, in about 5 ms, 96 times per stand (24 attempts for each of the first four columns), then the dock; the live state at arrival collides with the scene (the truncation
+list is the same for the whole stand): stands 1 and 3 `<octomap> <-> tool_mount_link` (and wrist 2 and 3 at stand 3) with the tool at z 2.685 (the arrival ARMSTATE has
+the elbow at -1.59 instead of +1.40 to +1.55: a mirrored stow pose with the tool above the scene's ceiling plane at 2.57 and inside the sim slab 2.6 to 2.7; stand 2 arrived the same
+way, 2.685, and still got 46 approaches through), stands 4 and 5 (diagonal corner stands) `<octomap> <-> arm_wrist_2_link` and `wrist_3` with the stowed tcp at
+(-1.702, -1.452) 1.8 cm from the south scene plane y = -1.47 and at (-1.954, 1.203) 1.6 cm from the west one x = -1.97. Every stand's first stow failed 6 times, was jogged,
+failed again and only completed with the wall removed from the scene (stow 12 failed / 1 completed per stand), so the arm reached the stand in whatever state that last
+plan ended in, not checked against the travel pose. Question 2, stand 2 (3362 s): contact 1540 s (35 completed and 15 partial pieces), approach 855 s (46 completed, 91 failed;
+the completed ones include long free-space moves from the mirrored pose, mean 17 s), retract 230 s, dock 154 s (15 completed, 30 failed at 4.7 s), 12 failed stows. Changes
+here: every stand faces its wall by default (`ROOM_PASS_CORNERS=0`: 13 stands instead of 12, still 100 % planned, no diagonal stand whose stowed arm reaches into the corner);
+the arm is checked against the travel pose before a stand's columns (`travel_pose_tolerance_rad`, `ROOM_PASS_TRAVEL_TOL` 0.3 rad on every joint) and jogged there if not, which would
+have caught the mirrored elbow (inferred: I did not find why the stow ended there); the client, recorder and joint log timeouts follow `ROOM_PASS_TIMEOUT`
+(the recorder was fixed at 7200 s as well, so run 5's `run.csv` would have stopped there too).
+
+Time budget (`room_plan.json` of that run: 341 m of strokes in 864 pieces of at most 0.4 m; segment times are the manager's `planning_ms + execution_ms`, wall clock as logged, I did
+not check how they relate to sim time at your real-time factor): a completed contact piece takes a median 20.9 s (mean 28.9 s; 0.4 m at 0.02 m/s is 20 s); around it, per
+completed piece, approach 1267 s over 74 completed approaches (median 1.7 s, mean 17.1 s: the free-space ones are long), press 3.0 s, dock 0.9 s, connector 2.7 s, retract mean 7.6 s
+(median 0.8 s), prime 0.4 s: about 17 s of non-stroke time per piece against 21 s to 29 s of stroke, and 485 s were spent in failed segments, 319 s in stows, 1465 s of the 6824 s
+log span in no segment at all (12 arrivals: navigation, the 487 000-point scene load, the settle wait). Projection for a full room if every piece worked: stroke 17 029 s at 0.02 m/s
+(11 353 s at 0.03, 8 514 s at 0.04) plus 864 x 17 s = 14 700 s overhead plus about 1 500 s of arrivals, so about 33 000 s (9 h) at 0.02 and about 24 000 s (6.7 h) at 0.04. Levers, with
+their cost: `MULTI_STAND_SPEED` is the largest (halving the stroke time at 0.04) but contact force quality above 0.02 m/s was never measured here; pieces of 0.6 m instead of 0.4 cut the
+pieces from 864 to about 580 and the overhead by a third, but the lift drift that motivated 0.4 m (the lift rises by about the piece length) comes back; a coarser scene
+(`ROOM_PASS_SCENE_STEP=0.02`, octomap 0.02) shortens each arrival, untested. The default `ROOM_PASS_TIMEOUT` is now 36 000 s.
+
 Unverified, in the order the first run will probably show them:
 
 - Ceiling: the tool pointing up with the lift raised, the dock IK and approach/retract along z, the stow from a raised-arm pose, and the arm's clearance to the slab are all unrun. The planner assumes the arm base 0.7 m below the ceiling plane (`ROOM_PASS_CEILING_GAP`); the manager does not itself keep the shoulder or the folded arm under the slab, only the scorer measures it. The ceiling stands are parametric (no RM4D map). A ceiling stand's base yaw is 0.
