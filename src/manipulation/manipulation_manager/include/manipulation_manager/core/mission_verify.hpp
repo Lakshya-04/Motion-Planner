@@ -64,6 +64,8 @@ struct MissionVerifyInput
   std::map<size_t, WallDockOutcome> wall_dock;
   bool path_quality_requested{false};
   ColumnRetryReport column_retry;    ///< opt-in second pass over failed columns; `enabled` false = no block in the result
+  /// Room mode: the per-face coverage block (roomCoverageToJson); null = single-wall run, no `room` key in the result.
+  nlohmann::json room;
 };
 
 struct MissionVerifyResult
@@ -154,6 +156,9 @@ inline nlohmann::json missionVerifyToJson(const MissionVerifyResult & r, const M
     {"peak_force_n", in.peak_force_n}};
   if (in.column_retry.enabled) {
     j["column_retries"] = columnRetryToJson(in.column_retry);
+  }
+  if (!in.room.is_null()) {
+    j["room"] = in.room;
   }
   if (in.geometric.available) {
     nlohmann::json per_column = nlohmann::json::object();

@@ -243,3 +243,23 @@ the cloud to confirm the checks fail.
 Not done: doors, windows or obstacles in the room (the single-wall `obstacles` schema is not extended), spawn pose of the
 robot inside the room (the world origin is the room centre by default, set `center` to move the room), the C++ loader reading
 `room_scene.json` with ceiling or floor entries (the manager side is other work), and any live run.
+
+### Gazebo room files (`scenario_sync.room_gz`)
+
+Stage 1 of the room task (the four walls end to end in Gazebo, `docs/sim_gazebo.md` "Room pass") needs three more things from
+the same `RoomSpec`; `room_gz.py` (python, no ROS, `test/test_room_gz.py`) makes them:
+
+```bash
+python3 -m scenario_sync.room_gz gen [room.yaml] OUT --pad 0.065             # room.sdf ... plus the files below
+python3 -m scenario_sync.room_gz stand-scenes [room.yaml] OUT/scenes OUT/room_plan.json --pad 0.065 --step 0.01
+```
+
+| File | What |
+|---|---|
+| `room_walls.sdf` | the Gazebo world without the ceiling slab (stage 1 loads this; `room.sdf` stays the closed room `check` verifies) |
+| `plan/room_scene.json` | the room as the planner sees it: every face `pad` m further out (ceiling too), the tcp plane. The tool tip ends 6.5 cm short of the tcp, so the physical face is 6.5 cm in front of the plan's plane, as in the single-wall pass (face x 0.915, plane x 0.98) |
+| `spawn.json` | spawn pose (world origin, yaw 0) and whether it is inside the room by 0.6 m (`gen` exits 3 if not) |
+| `scenes/scene_stand_<id>.pcd` | per stand of a `room_plan.json`, MoveIt's planning-scene cloud in the world frame: every face of the room 3 cm in front of its physical face, except the contact patch of the faces the stand works on (the extent of its columns plus 5 cm), which sits at the tcp plane. The pad-depth convention of `walls_scene.pcd` (`shift_wall_scene.py`) per face and per stand. The ceiling is left out unless `--ceiling` |
+
+Not run: no Gazebo world was started from these files, the planning scene was not loaded into MoveIt. A 1 cm grid of the default
+room is about 366 000 points per stand (8.8 MB ascii); `--step 0.02` with a 2 cm octomap is the cheaper alternative, untried.
