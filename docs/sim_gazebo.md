@@ -838,6 +838,21 @@ coverage figures are relative to it. The header of the script lists every knob; 
    installed) adds the `collisions` block; segment labels `room_<face>_column_<n>` name the target face. The pass fails when any face is below
    `ROOM_PASS_MIN_COVERAGE` (0.95) or there is a collision over `ROOM_PASS_MAX_COLLISIONS` (0); the scorer's `verified` flag (it needs manager.log stage windows and the recorder's `run.csv.start.json`) decides exit 3, which fails the pass. `link_contacts_self_collide:=true` must not be passed: it crashes gz sim (the lift stages overlap by design, an ODE aabb assertion), so the script refuses it and arm self-contacts stay unmeasured in Gazebo. The single-wall `score_run` is not run (it scores one plane).
 
+First Gazebo run (`gazebo-room1`, band 0.4 to 2.2, ceiling on, stopped by hand): 1 contact segment completed in the whole run. Of the north wall's
+attempts 23 approaches worked and 230 failed, with 17 dock and 14 retract failures; the ceiling had 45 approaches ok, 222 failed, 34 dock failures; no
+segment on east, west or south (stand 1 onward: "could not stow the arm for the drive", every stand "not reached"). `manager.log` shows 969 `collision
+truncation` lines `<octomap> <-> base_link`, 495 with `tool_mount_link`, 1888 `planning_failed`, and `prime_continuity` failing in 4 to 6 ms at the very
+first stand. Cause found by reading the log against the profile: the planner's footprint was a 0.35 m disc, the generic base is a 0.9 x 0.6 m box
+(`generic_base.xacro`, corner circle 0.54 m), so the stand at 0.45 m from the face put the base's front edge on the wall face, 3 cm behind the planning-scene
+plane (face - 0.03): the start state itself was in collision with the octomap, so every free-space plan from the stand failed at once (4 to 6 ms) or
+timed out (about 5.3 s each, hundreds of times), and the later stows failed the same way. The default footprint is now 0.55 m (`ROOM_PASS_FOOTPRINT`); a host
+test keeps every corner of the box inside the scene planes at every stand and fails with 0.35. The 216 columns in the log are the plan's own column
+count (4 walls and the ceiling at a 0.14 m swath), not a retry loop; the 99.68 % in `room_plan.log` was 181 of 56653 cells on the east wall, a 1.8 m column of the raster, i.e. one 1 cm cell wide (inferred from the counts, the cells were not dumped), at the
+0.35 m footprint's stand windows, with 0.55 m the same plan reports 100 % on all five faces and is complete (offline, `room_plan_tool`); a lower bar is now
+an explicit `ROOM_PASS_REQUIRED_PERCENT`. Not shown by the log and not fixed: why the stow failed from the end pose of stand 0 (the arm may have been left
+in collision with the scene by the failed columns; the wall-out recovery ran without effect), whether the arm's own reach and the `arm_upper_arm_link
+<-> lift_carriage_link` collisions (288 lines) disappear at a clear stand. With the footprint fixed these are the next suspects, not a conclusion.
+
 Unverified, in the order the first run will probably show them:
 
 - Ceiling: the tool pointing up with the lift raised, the dock IK and approach/retract along z, the stow from a raised-arm pose, and the arm's clearance to the slab are all unrun. The planner assumes a shoulder 0.5 m below the ceiling plane (`ROOM_PASS_CEILING_GAP`); the manager does not itself keep the shoulder or the folded arm under the slab, only the scorer measures it. The ceiling stands are parametric (no RM4D map). A ceiling stand's base yaw is 0.

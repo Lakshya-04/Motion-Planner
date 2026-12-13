@@ -33,7 +33,10 @@
 #   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.3,<room height - 0.3>). The whole wall height does not plan with the
 #                                    default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift): the planner finds no stand for the lowest and
 #                                    highest strokes, reports the face as not planned, and the pass stops
-#   ROOM_PASS_FOOTPRINT=0.35         base footprint radius for the stand planner; ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
+#   ROOM_PASS_FOOTPRINT=0.55         base footprint radius for the stand planner: the generic base is a 0.9 x 0.6 m box (urdf generic_base.xacro), its
+#                                    corner circle is 0.54 m. 0.35 put the base front edge on the wall face (first Gazebo run: every plan from there collided with the scene); ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
+#   ROOM_PASS_REQUIRED_PERCENT=99.9  planned coverage every face needs for the plan to count as complete. The first Gazebo run's plan had 99.68 to 99.76 % on
+#                                    the walls (a sliver one 1 cm raster cell wide, at the 0.35 m footprint); lowering it is explicit, ALLOW_PARTIAL=1 is the blunt switch
 #   ROOM_PASS_CORNERS=0              1 (default) = corner stands serve the end columns of two walls; 0 = each wall takes its own
 #   ROOM_PASS_ALLOW_PARTIAL=1        run even when the plan does not cover every face (the accounts say which); default stops
 #   ROOM_PASS_SCENE_STEP=0.01        grid step of the per-stand scene clouds and ROOM_PASS_OCTOMAP_RES=0.01 the octomap resolution
@@ -98,7 +101,8 @@ PY
 # 2. the plan for the four walls and the ceiling: stands inside the room, columns per stand, per-face account
 ros2 run coverage_planner room_plan_tool --scene "$ROOM_DIR/plan/room_scene.json" --out "$OUT/room_plan.json" \
   "${CEIL_PLAN[@]}" --start 0 0 --pad "$PAD" --z-band "$Z_LO" "$Z_HI" --arm-reach "${MULTI_STAND_ARM_REACH:-1.3}" --lift-max "${MULTI_STAND_LIFT_STROKE:-1.5}" \
-  --mount-z 1.17 --footprint "${ROOM_PASS_FOOTPRINT:-0.35}" --clearance "${ROOM_PASS_CLEARANCE:-0.10}" \
+  --mount-z 1.17 --footprint "${ROOM_PASS_FOOTPRINT:-0.55}" --clearance "${ROOM_PASS_CLEARANCE:-0.10}" \
+  --required-percent "${ROOM_PASS_REQUIRED_PERCENT:-99.9}" \
   --swath "${MULTI_STAND_SWATH:-0.14}" --overlap "${MULTI_STAND_OVERLAP:-15.0}" --tool-yaw "${MULTI_STAND_TOOL_YAW:--90.0}" \
   $([ "${ROOM_PASS_CORNERS:-1}" = 0 ] && echo --no-corners) | tee "$OUT/room_plan.log"
 PRC=${PIPESTATUS[0]}

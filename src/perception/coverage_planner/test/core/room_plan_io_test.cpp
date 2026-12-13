@@ -163,3 +163,30 @@ TEST(RoomPlanIo, CeilingStandsCarryHorizontalStrokesOnTheCeilingPlane)
   }
   EXPECT_GE(ceiling_stands, 2U);
 }
+
+// The first Gazebo room run planned with a 0.35 m footprint disc for a 0.9 x 0.6 m box base: the front edge of the base
+// stood on the wall face, inside the planning scene (a plane 3 cm in front of the face), and every plan from there
+// collided. With the box's circumscribed radius (0.54 m) every corner of the box at every stand must stay clear of the
+// scene planes, whatever the stand's yaw.
+TEST(RoomPlanIo, BaseBoxAtEveryStandIsClearOfThePlanningSceneWalls)
+{
+  auto scene = loadRoomScene(writeScene("room_scene_e.json"), true);
+  clipWallsToBand(scene, 0.3, 2.3);
+  auto o = options();
+  o.reach.lift_max_m = 1.0;
+  o.reach.footprint_radius_m = 0.55;
+  o.reach.wall_clearance_m = 0.10;
+  const auto plan = planRoomCoverage(scene.patches, tool(), o);
+  ASSERT_FALSE(plan.stands.empty());
+  const double scene_x = kL / 2 - 0.03, scene_y = kW / 2 - 0.03;
+  for (const auto & st : plan.stands) {
+    for (const double sx : {-0.45, 0.45}) {
+      for (const double sy : {-0.3, 0.3}) {
+        const double x = st.xy.x() + sx * std::cos(st.yaw) - sy * std::sin(st.yaw);
+        const double y = st.xy.y() + sx * std::sin(st.yaw) + sy * std::cos(st.yaw);
+        EXPECT_LE(std::abs(x), scene_x - 0.02) << "stand " << st.xy.transpose() << " yaw " << st.yaw;
+        EXPECT_LE(std::abs(y), scene_y - 0.02) << "stand " << st.xy.transpose() << " yaw " << st.yaw;
+      }
+    }
+  }
+}
