@@ -36,7 +36,7 @@ class Recorder(Node):
         self.rows = []     # (sim t_s, x, y, z, |Fz|, valve), tool point in `frame`
         self.info = [0.0] * 6   # last /ft_sensor/ground_truth_info
         self.others = ''        # last /ft_sensor/ground_truth_others: what the tool touches
-        self.detail = []        # (sim t_s, |F|, pairs, points, sum_point_norm, max_point_norm, dup_points, others)
+        self.detail = []        # (sim t_s, wall s, |F|, pairs, points, sum_point_norm, max_point_norm, dup_points, others)
         self.lock = threading.Lock()
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
@@ -67,7 +67,7 @@ class Recorder(Node):
             if not self.rows:
                 self.wall_start = time.time()  # wall clock of t = 0 in the recording (collision_score.py)
             self.rows.append((stamp, t.x, t.y, t.z, abs(f.z), self.valve))
-            self.detail.append((stamp, (f.x * f.x + f.y * f.y + f.z * f.z) ** 0.5, i[0], i[1], i[3], i[4], i[5], self.others))
+            self.detail.append((stamp, time.time(), (f.x * f.x + f.y * f.y + f.z * f.z) ** 0.5, i[0], i[1], i[3], i[4], i[5], self.others))
 
     def write(self, path, wall_x, wall_y, wall_z):
         with self.lock:
@@ -76,15 +76,15 @@ class Recorder(Node):
         t0 = rows[0][0] if rows else 0.0
         if rows and getattr(self, 'wall_start', None):
             with open(path + '.start.json', 'w') as f:
-                json.dump({'wall_start': self.wall_start}, f)
+                json.dump({'wall_start': self.wall_start, 'clock': 'sim'}, f)
         with open(path, 'w') as f:
             f.write('t,x,y,z,force,active\n')
             for t, x, y, z, fz, valve in rows:
                 f.write(f'{t - t0:.4f},{x:.5f},{y:.5f},{z:.5f},{fz:.4f},{valve}\n')
         with open(path + '.contacts.csv', 'w') as f:
-            f.write('t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others\n')
-            for t, fn, pairs, pts, sn, mx, dup, others in detail:
-                f.write(f'{t - t0:.4f},{fn:.4f},{pairs:.0f},{pts:.0f},{sn:.4f},{mx:.4f},{dup:.0f},{others.replace(",", "|")}\n')
+            f.write('t,force_norm,pairs,points,sum_point_norm,max_point_norm,dup_points,others,wall\n')
+            for t, wall, fn, pairs, pts, sn, mx, dup, others in detail:
+                f.write(f'{t - t0:.4f},{fn:.4f},{pairs:.0f},{pts:.0f},{sn:.4f},{mx:.4f},{dup:.0f},{others.replace(",", "|")},{wall:.3f}\n')
         with open(path + '.wall.json', 'w') as f:
             json.dump({'origin': [wall_x, 0.0, 0.0], 'u': [0, 1, 0], 'v': [0, 0, 1],
                        'u_range': list(wall_y), 'v_range': list(wall_z)}, f)

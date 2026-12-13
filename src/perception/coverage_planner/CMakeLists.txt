@@ -33,6 +33,7 @@ add_library(coverage_planner_core
   src/core/surface_patch.cpp
   src/core/faceted_surface.cpp
   src/core/room_coverage.cpp
+  src/core/room_plan_io.cpp
   src/core/tool_coverage_profile.cpp
   src/core/coverage_verification.cpp
   src/core/run_scorecard.cpp
@@ -85,6 +86,10 @@ install(TARGETS plan_redundancy_report DESTINATION lib/${PROJECT_NAME})
 add_executable(score_run src/core/score_run_main.cpp)
 target_link_libraries(score_run coverage_planner_core)
 install(TARGETS score_run DESTINATION lib/${PROJECT_NAME})
+
+add_executable(room_plan_tool src/core/room_plan_main.cpp)
+target_link_libraries(room_plan_tool coverage_planner_core)
+install(TARGETS room_plan_tool DESTINATION lib/${PROJECT_NAME})
 
 add_executable(coverage_planner_node src/ros/coverage_planner_node.cpp)
 target_link_libraries(coverage_planner_node
@@ -191,6 +196,8 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_room_coverage test/core/room_coverage_test.cpp)
   target_link_libraries(test_room_coverage coverage_planner_core)
+  ament_add_gtest(test_room_plan_io test/core/room_plan_io_test.cpp)
+  target_link_libraries(test_room_plan_io coverage_planner_core)
 
   ament_add_gtest(test_faceted_surface test/core/faceted_surface_test.cpp)
   target_link_libraries(test_faceted_surface coverage_planner_core)

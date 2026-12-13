@@ -91,6 +91,7 @@
 #include "manipulation_manager/core/joint_names.hpp"
 #include "manipulation_manager/core/travel_pose.hpp"
 #include "manipulation_manager/core/wall_direction.hpp"
+#include "manipulation_manager/core/room_plan.hpp"
 #include "manipulation_manager/ros/coverage/coverage_output_json_source.hpp"
 #include "manipulation_manager/ros/coverage/ros_coverage_source.hpp"
 #include "manipulation_manager/ros/execution/jtac_execution_adapter.hpp"
@@ -500,6 +501,12 @@ public:
     stand_min_clearance_ = this->declare_parameter<double>("stand_min_clearance_m", 0.0);
     // A shell command run after each arrival at a stand, before its columns (empty = none).
     arrival_command_ = this->declare_parameter<std::string>("stand_arrival_command", "");
+    arrival_command_template_ = arrival_command_;
+    wall_dir_default_ = wall_dir_;
+    // Room mode (docs/manager_parameters.md, "Room mode"): a room_plan.json from coverage_planner's room_plan_tool.
+    // A multi_stand goal then runs the plan's stands (each with its own wall) instead of planning stands for one wall;
+    // {stand_id} and {wall_id} in stand_arrival_command are replaced per stand. Empty = single-wall behaviour, unchanged.
+    room_plan_path_ = this->declare_parameter<std::string>("room_plan_path", "");
     // A shell command that takes the wall out of the planning scene. With it (and the arrival command, which
     // puts the wall back) a failed retract or stow is retried once without the wall: a tool left in the
     // wall box has a start state in collision, and no planner will move it out of one.
@@ -1063,6 +1070,11 @@ private:
       in.wall_dock = verify_wall_dock_;
       in.column_retry = retry_report_;
       addTraceToVerify(in);
+      if (room_mode_) {
+        in.room = roomCoverageToJson(
+          summarizeRoomCoverage(room_plan_, room_cols_, tracker_.done(), tracker_.partial(), tracker_.failed()),
+          room_plan_);
+      }
       const auto result = buildMissionVerify(in);
       if (writeMissionVerify(verify_result_path_, missionVerifyToJson(result, in))) {
         RCLCPP_INFO(
@@ -1072,7 +1084,39 @@ private:
         RCLCPP_ERROR(this->get_logger(), "cannot write the verify result to %s", verify_result_path_.c_str());
       }
     }
+    if (room_mode_) {
+      RCLCPP_INFO(this->get_logger(), "room mode: %s", roomSummaryLine().c_str());
+    }
+    // back to the configured single-wall state for the next goal
+    room_mode_ = false;
+    wall_dir_ = wall_dir_default_;
+    arrival_command_ = arrival_command_template_;
     return out;
+  }
+
+  /// "east 100%, north 87% (total 94%)" from the run so far, for the log.
+  std::string roomSummaryLine() const
+  {
+    const auto sum = summarizeRoomCoverage(
+      room_plan_, room_cols_, tracker_.done(), tracker_.partial(), tracker_.failed());
+    std::string line;
+    char buf[96];
+    for (const auto & f : sum.faces) {
+      std::snprintf(buf, sizeof(buf), "%s%s %.0f%%", line.empty() ? "" : ", ", f.name.c_str(), f.coverage_percent);
+      line += buf;
+    }
+    std::snprintf(buf, sizeof(buf), " (total %.0f%%)", sum.total_percent);
+    return line + buf;
+  }
+
+  /// Room mode: the stand `visit_index` of the run is about to be driven to or returned to: the wall direction of its
+  /// first column and the per-stand scene command follow it (the columns switch the wall direction themselves).
+  void selectRoomStand(size_t room_stand, size_t first_column)
+  {
+    wall_dir_ = room_cols_.wall_dir[first_column];
+    const auto & rs = room_plan_.stands[room_stand];
+    arrival_command_ = substituteStandPlaceholders(
+      arrival_command_template_, rs.id, rs.faces.empty() ? 0U : rs.faces.front().patch_id);
   }
 
   /// Runs one task: loads the plan, then either the whole plan from here or, multi-stand, the stands in order.
@@ -1103,8 +1147,14 @@ private:
     }
     const auto restore = [&]() {contact_ = saved_contact;};
 
-    const bool from_ros = coverage_source_ == "ros";
-    const std::string path = from_ros ? coverage_plan_topic_ :
+    if (!room_plan_path_.empty() && !req.multi_stand) {
+      out.message = "room_plan_path is set: a room plan is run with a multi_stand goal";
+      restore();
+      return out;
+    }
+    room_mode_ = !room_plan_path_.empty();
+    const bool from_ros = coverage_source_ == "ros" && !room_mode_;
+    const std::string path = room_mode_ ? room_plan_path_ : from_ros ? coverage_plan_topic_ :
       (req.json_path.empty() ? coverage_json_path_ : req.json_path);
     std::string plan_identity_bytes;   // what the mission ledger hashes as the plan's identity
     std::vector<CoverageSegmentIntent> intents;
@@ -1119,7 +1169,14 @@ private:
       opt.wall_dir = wall_dir_;
       opt.follow_plan_direction = serpentine_columns_;
       const std::string out_frame = world_frame_.empty() ? frame_id_ : world_frame_;
-      if (from_ros) {
+      if (room_mode_) {
+        room_plan_ = loadRoomPlan(room_plan_path_);
+        room_cols_ = buildRoomColumns(room_plan_, opt);
+        intents = room_cols_.intents;
+        if (intents.empty()) {
+          throw std::runtime_error("the room plan yields no column");
+        }
+      } else if (from_ros) {
         // The node is only spun in bursts (no executor thread), so the wait spins it itself.
         RosCoverageSource source(
           plan_inbox_, [this]() {rclcpp::spin_some(shared_from_this());},
@@ -1135,6 +1192,7 @@ private:
       }
     } catch (const std::exception & e) {
       out.message = std::string("cannot load the coverage plan ") + path + ": " + e.what();
+      room_mode_ = false;
       restore();
       return out;
     }
@@ -1306,30 +1364,57 @@ private:
       travel_state_, base_check_lift_min_, base_check_lift_max_, travel_lift_margin_);
     arm_deployed_ = false;
 
-    std::vector<StanceStand> stands;
-    std::vector<std::vector<size_t>> stand_targets;
-    if (!planStands(sel, stands, stand_targets, why)) {
-      machine.standsFailed();
-      return false;
-    }
-    std::vector<size_t> sizes;
-    for (const auto & c : sel) {
-      sizes.push_back(c.poses.size());
-    }
-    const StanceWall plan_wall = stanceWall(sel);
-    const auto assignment = assignColumnsToStands(sizes, stand_targets);
-    // Stands that run no column are not visited.
     std::vector<StanceStand> visit;
     std::vector<std::vector<size_t>> visit_columns;   // indices into sel
-    for (size_t s = 0; s < stands.size(); ++s) {
-      if (!assignment.columns_per_stand[s].empty()) {
-        visit.push_back(stands[s]);
-        visit_columns.push_back(assignment.columns_per_stand[s]);
+    std::vector<size_t> visit_room_stand;             // room mode: index into room_plan_.stands of each visited stand
+    StanceWall plan_wall;
+    std::vector<size_t> unassigned;
+    if (room_mode_) {
+      // The room plan has the stands and their columns already (coverage_planner room_plan_tool): no plan_stands, no
+      // assignment. A stand none of whose columns is left to run (a column selection, a resume) is not visited.
+      for (size_t rs = 0; rs < room_plan_.stands.size(); ++rs) {
+        std::vector<size_t> cols;
+        for (size_t i = 0; i < sel.size(); ++i) {
+          if (room_cols_.stand_of[ids[i]] == rs) {
+            cols.push_back(i);
+          }
+        }
+        if (!cols.empty()) {
+          visit.push_back({room_plan_.stands[rs].x, room_plan_.stands[rs].y, room_plan_.stands[rs].yaw});
+          visit_columns.push_back(cols);
+          visit_room_stand.push_back(rs);
+        }
       }
+      if (visit.empty()) {
+        why = "the room plan has no stand with a column to run";
+        machine.standsFailed();
+        return false;
+      }
+    } else {
+      std::vector<StanceStand> stands;
+      std::vector<std::vector<size_t>> stand_targets;
+      if (!planStands(sel, stands, stand_targets, why)) {
+        machine.standsFailed();
+        return false;
+      }
+      std::vector<size_t> sizes;
+      for (const auto & c : sel) {
+        sizes.push_back(c.poses.size());
+      }
+      plan_wall = stanceWall(sel);
+      const auto assignment = assignColumnsToStands(sizes, stand_targets);
+      // Stands that run no column are not visited.
+      for (size_t s = 0; s < stands.size(); ++s) {
+        if (!assignment.columns_per_stand[s].empty()) {
+          visit.push_back(stands[s]);
+          visit_columns.push_back(assignment.columns_per_stand[s]);
+        }
+      }
+      unassigned = assignment.unassigned;
     }
     stand_count_ = visit.size();
     tracker_.beginMulti(visit.size());
-    for (const size_t c : assignment.unassigned) {
+    for (const size_t c : unassigned) {
       RCLCPP_WARN(
         this->get_logger(), "column %zu (%s): no stand reaches it, not run", ids[c],
         sel[c].label.c_str());
@@ -1357,6 +1442,21 @@ private:
         std::string msg;
         bool ok = true;
         bool gate_abort = false;
+        if (room_mode_) {
+          // this stand's wall: the dock standoff is measured to the face of its first column
+          selectRoomStand(visit_room_stand[s], ids[visit_columns[s].front()]);
+          std::vector<CoverageSegmentIntent> on_first_face;
+          for (const size_t c : visit_columns[s]) {
+            if (room_cols_.face_of[ids[c]] == room_cols_.face_of[ids[visit_columns[s].front()]]) {
+              on_first_face.push_back(sel[c]);
+            }
+          }
+          plan_wall = stanceWall(on_first_face);
+          RCLCPP_INFO(
+            this->get_logger(), "room stand %zu (plan stand %zu): face %s%s", s, room_plan_.stands[visit_room_stand[s]].id,
+            room_plan_.faces[room_cols_.face_of[ids[visit_columns[s].front()]]].name.c_str(),
+            room_plan_.stands[visit_room_stand[s]].corner ? " (corner stand)" : "");
+        }
         if (arm_deployed_) {
           setState("stowing", -1);
           if (stowArm()) {
@@ -1422,6 +1522,9 @@ private:
             break;
           }
           arm_deployed_ = true;
+          if (room_mode_) {
+            wall_dir_ = room_cols_.wall_dir[ids[c]];   // a corner stand works on two walls
+          }
           setNextInStand(k + 1 < order.size() ? &sel[order[k + 1]] : nullptr, k + 1 < order.size() ? ids[order[k + 1]] : 0);
           tracker_.columnFinished(s, ids[c], runColumnWithRetry(sel[c], ids[c]));
         }
@@ -2728,6 +2831,11 @@ private:
           }
           arm_deployed_ = false;
         }
+        if (room_mode_) {
+          // the column's own wall, and the scene of the stand it belongs to
+          selectRoomStand(room_cols_.stand_of[p.column], p.column);
+          wall_dir_ = room_cols_.wall_dir[p.column];
+        }
         if (visit && p.stand >= 0 && static_cast<size_t>(p.stand) < visit->size()) {
           StanceStand target = (*visit)[static_cast<size_t>(p.stand)];
           bool need_drive = at_stand != p.stand;
@@ -3449,7 +3557,13 @@ private:
   double stand_merge_tol_{0.15};
   double stand_min_clearance_{0.0};
   std::string arrival_command_;
+  std::string arrival_command_template_;   ///< stand_arrival_command as configured (room mode substitutes per stand)
   std::string wall_clear_command_;
+  std::string room_plan_path_;
+  bool room_mode_{false};                  ///< this task runs a room plan
+  RoomPlan room_plan_;
+  RoomColumns room_cols_;
+  WallDirection wall_dir_default_;         ///< wall_direction as configured (room mode switches wall_dir_ per column)
   double nav_timeout_s_{240.0};
   bool wall_dock_enabled_{false};
   std::string wall_dock_action_{"wall_dock"};
