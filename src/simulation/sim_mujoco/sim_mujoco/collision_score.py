@@ -529,6 +529,15 @@ def _apply_audit(audit, add, reasons, sources):
     if not isinstance(states, (int, float)) or states <= 0:
         reasons.append('collision_audit.json checked no states: it measures nothing')
         return False
+    if audit.get('verified') is not True:
+        # the audit itself says its verdict rests on something unchecked (no stage windows, base assumed at the
+        # origin, ...): its zero is not proof, so it measures nothing for the scorer
+        for r in audit.get('unverified_reasons') or ['collision_audit.json is not verified']:
+            reasons.append('collision audit not verified: %s' % r)
+        for e in audit.get('events') or []:
+            add(type=e.get('kind') or 'self', pair=e.get('pair') or '%s <-> %s' % (e.get('a'), e.get('b')), t=e.get('t'),
+                depth_m=e.get('depth_m'), force_n=None, duration_s=None, source='collision_audit')
+        return False
     evs = audit.get('events') or []
     if audit.get('count') is not None and int(audit['count']) != len(evs):
         reasons.append('collision_audit.json count (%s) differs from its %d listed events' % (audit['count'], len(evs)))
