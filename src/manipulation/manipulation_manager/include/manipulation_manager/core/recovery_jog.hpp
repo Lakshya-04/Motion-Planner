@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,23 @@ struct RecoveryJog
   std::vector<double> target;             ///< where the jog ends (the good state, kept inside the limits)
   std::vector<RecoveryJogPoint> points;   ///< after the current state, ending at `target`
 };
+
+/// The largest difference of any joint between two states; infinity when they differ in size or a value is not finite.
+inline double maxJointDeviation(const std::vector<double> & a, const std::vector<double> & b)
+{
+  if (a.size() != b.size()) {
+    return std::numeric_limits<double>::infinity();
+  }
+  double d = 0.0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    const double e = std::fabs(a[i] - b[i]);
+    if (!std::isfinite(e)) {
+      return std::numeric_limits<double>::infinity();
+    }
+    d = std::max(d, e);
+  }
+  return d;
+}
 
 /// True when a joint is within `margin` of one of its limits (or outside). Joints without limits are ignored.
 inline bool nearJointLimits(

@@ -8,6 +8,20 @@
 namespace manipulation_manager
 {
 
+// Room run 5: three stands were reached with the elbow at -1.59 instead of +1.40 to +1.55 (the arrival state said so); the travel pose check
+// compares every joint with the pose the stow aims at.
+TEST(RecoveryJogTest, MaxJointDeviationSeesAMirroredElbowAndRefusesMismatches)
+{
+  const std::vector<double> travel{0.285, 0.0, -1.585, 1.404, -1.376, -1.571, 0.0};
+  const std::vector<double> mirrored{0.428, -0.0002, -1.503, -1.587, -1.738, -1.571, -0.001};
+  EXPECT_NEAR(maxJointDeviation(travel, travel), 0.0, 1e-12);
+  EXPECT_NEAR(maxJointDeviation(mirrored, travel), 2.991, 1e-3);   // the elbow
+  const std::vector<double> near{0.30, 0.01, -1.58, 1.41, -1.37, -1.57, 0.02};
+  EXPECT_LT(maxJointDeviation(near, travel), 0.3);
+  EXPECT_TRUE(std::isinf(maxJointDeviation({0.0}, {0.0, 1.0})));
+  EXPECT_TRUE(std::isinf(maxJointDeviation({std::nan("")}, {0.0})));
+}
+
 TEST(RecoveryJogTest, AlreadyAtTheGoodStateNeedsNothing)
 {
   const auto jog = planRecoveryJog({0.1, 0.2}, {0.1, 0.201}, RecoveryJogParams{});

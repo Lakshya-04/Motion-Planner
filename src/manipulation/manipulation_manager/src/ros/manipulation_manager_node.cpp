@@ -534,6 +534,10 @@ public:
     // stow pose, a column's dock pose) before the retract or stow is tried again. recovery_jog_max_rad refuses a
     // jog where a joint would have to move further than that. Joint limits (same order as the group) are optional.
     recovery_jog_ = this->declare_parameter<bool>("recovery_jog", true);
+    // At a stand, before its columns: the arm must be within this many rad (every joint) of the travel pose the stow aims at, else it is
+    // jogged there (the same unplanned joint-space move as the recovery jog). 0 = off. Room run 5 arrived at three stands with the elbow
+    // mirrored (-1.59 against +1.4 to +1.55) and the tool through the ceiling plane, every approach from there failed.
+    travel_pose_tol_ = this->declare_parameter<double>("travel_pose_tolerance_rad", 0.0);
     jog_params_.max_total_rad = this->declare_parameter<double>("recovery_jog_max_rad", 2.5);
     jog_params_.max_speed = this->declare_parameter<double>("recovery_jog_speed", 0.15);
     jog_params_.lower = this->declare_parameter<std::vector<double>>(
@@ -1512,6 +1516,7 @@ private:
       } else if (machine.state() == TaskState::kRunningColumns) {
         setState("priming", -1);
         logArmState("arrival");
+        ensureTravelPose();
         primeContinuityFromLiveState();
         last_good_state_ = travel_state_;   // the stowed arm: where a jog goes back to
         arm_stuck_ = false;
@@ -2949,6 +2954,52 @@ private:
   /// A joint-space jog from the arm's live state toward last_good_state_ (planRecoveryJog), executed straight on
   /// the controller: the planners refuse a start state in self-collision, so there is no plan to ask for. Returns
   /// true when the jog ran and succeeded.
+  /// The arm is on the travel pose within `travel_pose_tolerance_rad` (every joint), else it is jogged there. True when it is, or was
+  /// brought there; false when the jog was refused or failed (the stand's columns are tried anyway, the abort rule bounds the loss).
+  bool ensureTravelPose()
+  {
+    if (travel_pose_tol_ <= 0.0 || travel_state_.empty() || stop()) {
+      return true;
+    }
+    std::vector<std::string> names;
+    const auto live = readCurrentJointState(shared_from_this(), joint_name_candidates_, &names);
+    if (live.size() != travel_state_.size()) {
+      return true;
+    }
+    const double dmax = maxJointDeviation(live, travel_state_);
+    if (dmax <= travel_pose_tol_) {
+      return true;
+    }
+    RCLCPP_WARN(
+      this->get_logger(), "arrival: the arm is %.2f rad off the travel pose (limit %.2f), jogging it there", dmax, travel_pose_tol_);
+    const auto jog = planRecoveryJog(live, travel_state_, jog_params_);
+    if (!jog.ok || !jog.needed) {
+      const std::string why = jog.ok ? std::string("not needed") : "refused: " + jog.reason;
+      RCLCPP_WARN(this->get_logger(), "arrival: travel pose jog %s", why.c_str());
+      return jog.ok;
+    }
+    ExecutionRequest req;
+    req.planning_group = planning_group_;
+    req.trajectory.joint_names = names;
+    core_types::TrajectoryPoint first;
+    first.positions = live;
+    req.trajectory.points.push_back(first);
+    for (const auto & p : jog.points) {
+      core_types::TrajectoryPoint tp;
+      tp.positions = p.positions;
+      tp.time_from_start_sec = p.time_from_start_s;
+      req.trajectory.points.push_back(tp);
+    }
+    setState("recovering");
+    const auto res = execution_adapter_->execute(req);
+    if (!res.success) {
+      RCLCPP_ERROR(this->get_logger(), "arrival: travel pose jog failed: %s", res.message.c_str());
+      return false;
+    }
+    logArmState("arrival_after_jog");
+    return true;
+  }
+
   bool recoverArm(const char * what)
   {
     if (!recovery_jog_ || (last_good_state_.empty() && !(recovery_keeps_branch_ && !dock_branch_seed_.empty())) ||
@@ -3607,6 +3658,7 @@ private:
   bool dock_ik_exclude_on_{false};
   std::map<size_t, std::vector<std::vector<double>>> column_dock_q_;   ///< column -> the dock solutions chosen so far
   bool recovery_jog_{true};
+  double travel_pose_tol_{0.0};
   RecoveryJogParams jog_params_;
   std::string column_order_{"input"};
   bool arm_deployed_{false};
