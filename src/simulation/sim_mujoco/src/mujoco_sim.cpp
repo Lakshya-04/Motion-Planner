@@ -525,10 +525,19 @@ Wrench MujocoSim::groundTruthWrench() const
 
 void MujocoSim::scanUnexpectedContacts(std::vector<std::string> & new_pairs)
 {
+  // the world side is named with its geom (world:room_ceiling), so a link on the ceiling and the same link on a wall are
+  // two pairs, each reported once
   auto body_name = [&](int g) {
       const int b = model_->geom_bodyid[g];
       const char * bn = mj_id2name(model_, mjOBJ_BODY, b);
-      return std::string(bn ? bn : "?");
+      std::string name(bn ? bn : "?");
+      if (b == 0) {
+        const char * gn = mj_id2name(model_, mjOBJ_GEOM, g);
+        if (gn) {
+          name += std::string(":") + gn;
+        }
+      }
+      return name;
     };
   std::set<std::string> counted;
   for (int i = 0; i < data_->ncon; ++i) {

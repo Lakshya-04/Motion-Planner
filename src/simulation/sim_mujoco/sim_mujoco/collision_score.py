@@ -19,8 +19,9 @@ Time base. The manager and sim logs are wall clock; the CSVs are seconds from th
 shift that puts most of the CSV's force samples inside the stage windows and reports the fraction it got.
 
 Limits (they are in the output `notes`): the MuJoCo link scan logs only penetrating pairs and one onset per pair for
-the whole run, so a repeat of a pair is in its duration, not a new event; Gazebo has no arm-link contact log, only the
-tool's.
+the whole run, so a repeat of a pair is in its duration, not a new event. Gazebo: the link contact log
+(sim_gazebo scripts/link_contact_log.py) writes the same UNEXPECTED_CONTACT / TOOL_CONTACT lines into sim_launch.log, one
+per onset, and a LINK_CONTACT_LOG header that says whether self contact was enabled.
 """
 import csv
 import json
@@ -34,6 +35,8 @@ _STAGE = re.compile(r'^(?:wall_column_\d+_)?(.+?)$')
 _UNEXP = re.compile(r'UNEXPECTED_CONTACT t=' + _NUM + r' (\S+) <-> (\S+) \[(\w+)\] depth=' + _NUM)
 _TOOL = re.compile(r'TOOL_CONTACT t=' + _NUM + r' (\S+) <-> (\S+) depth=' + _NUM + ' force=' + _NUM)
 _SUMMARY_ITEM = re.compile(r'(\S+) <-> (\S+) (?:\[(\w+)\] )?steps=(\d+) max_depth=' + _NUM + r' m(?: max_force=' + _NUM + r' N)?;')
+_LINK_LOG = re.compile(r'LINK_CONTACT_LOG sensors=(\d+) self_collide=(true|false)')
+_LINK_CHECK = re.compile(r'LINK_CONTACT_CHECK injected=(\d+) live=(\d+|unknown) silent_sensors=(\S+) robot_prefix=(\S+)')
 _TRUNC = re.compile(r"collision truncation at link pair '([^']*)' <-> '([^']*)'")
 
 
@@ -58,7 +61,7 @@ def stage_of(label):
     return tail if tail in DEFAULT_STAGES + ('approach', 'dock') else label
 
 
-_FACE = re.compile(r'(room_(?:east|north|west|south|ceiling))')
+_FACE = re.compile(r'(room_(?:east|north|west|south|ceiling|floor))')
 
 
 def face_of(label):
@@ -125,12 +128,16 @@ def read_run_csv(path):
 
 
 def read_contacts_csv(path):
-    """-> list of (t, force_norm, [entities]) from the Gazebo recorder's PATH.contacts.csv."""
-    rows = []
+    """-> list of (t, force_norm, [entities]) from the Gazebo recorder's PATH.contacts.csv; the optional `wall` column
+    (wall clock of each sample) is left in `read_contacts_csv.walls` as [(t, wall)]."""
+    rows, walls = [], []
     with open(path, newline='') as fh:
         for r in csv.DictReader(fh):
             ents = [e for e in re.split(r'[;|,\s]+', r.get('others', '') or '') if e]
             rows.append((float(r['t']), float(r['force_norm']), ents))
+            if r.get('wall'):
+                walls.append((float(r['t']), float(r['wall'])))
+    read_contacts_csv.walls = walls
     return rows
 
 
@@ -224,6 +231,24 @@ def _intervals(samples, gap_s):
     return out
 
 
+def piecewise_map(anchors):
+    """[(t, wall)] ascending -> f(t): linear between anchors, None outside the first..last anchor. A real-time factor that
+    is not 1, and not constant, is why the recording clock cannot be one shift."""
+    import bisect
+    anchors = sorted(set(anchors))
+    ts = [a[0] for a in anchors]
+
+    def f(t):
+        if t < ts[0] or t > ts[-1]:
+            return None
+        i = bisect.bisect_left(ts, t)
+        if ts[i] == t:
+            return anchors[i][1]
+        (t0, w0), (t1, w1) = anchors[i - 1], anchors[i]
+        return w0 + (t - t0) * (w1 - w0) / (t1 - t0)
+    return f
+
+
 def _offset_candidates(optima, width_s):
     """Representatives of the tied optima: first, middle and last of each contiguous run (a run is a stretch with
     no gap over 0.5 s), at most 30."""
@@ -243,16 +268,29 @@ def _offset_candidates(optima, width_s):
 
 def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *, target_regex=None,
           allowed_stages=DEFAULT_STAGES, stage_margin_s=1.0, min_force_n=2.0, step_s=0.01, merge_gap_s=0.5,
-          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, wall_start=None, max_fit_ambiguity_s=4.0):
+          max_collisions=0, bridge_gap_s=5.0, exit_trail_s=3.0, wall_start=None, start_clock='wall', max_fit_ambiguity_s=4.0, audit=None):
     """Classify every contact; see the module docstring. Returns the `collisions` dict.
 
     `verified` is False, with `unverified_reasons`, whenever the verdict rests on something not checked: no stage
     windows, a target surface that is not known, a recording clock that is only fitted (or fitted ambiguously).
     Then the count is the worst case over the plausible alignments and nothing is allowed that no window covers.
-    `wall_start` is the wall clock of the recording's t = 0 (the recorder's sidecar): with it nothing is fitted.
+    `wall_start` is the wall clock of the recording's t = 0 (the recorder's sidecar). `start_clock` says what the
+    recording's seconds are: 'wall' (rate 1, MuJoCo) or 'sim' (Gazebo: the real-time factor is not 1 and not constant;
+    the map is then piecewise linear through the sidecar start and the TOOL_CONTACT / UNEXPECTED_CONTACT lines, which
+    carry both a sim `t=` and a wall stamp, and samples after the last anchor are not judged). A per-sample `wall`
+    column in the contacts CSV beats both.
+    `audit` is a parsed collision_audit.json (docs/collision_scorer.md): an offline geometric check of the robot
+    against itself and the scene. Its events join the count and, when it checked states, robot self contact and arm
+    links count as measured (the 'self-contact not measured' reason of the Gazebo link log is dropped).
     `unmeasured` lists contact classes the inputs cannot see (it does not affect `verified`)."""
     segs, trunc = parse_manager_log(manager_lines) if manager_lines is not None else ([], [])
     sim = parse_sim_log(sim_lines) if sim_lines is not None else None
+    link_log = None   # the Gazebo link contact log's header (sim_gazebo link_contact_log)
+    for ln in sim_lines or ():
+        m = _LINK_LOG.search(ln)
+        if m:
+            link_log = dict(sensors=int(m.group(1)), self_collide=m.group(2) == 'true')
+            break
     stage_win = stage_windows(segs, allowed_stages, bridge_gap_s, exit_trail_s, target_regex)
     events, notes, sources, reasons, unmeasured = [], [], [], [], []
     if manager_lines is None:
@@ -279,9 +317,11 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         for e in sim['unexpected']:
             key = pair_key(e['a'], e['b'])
             st = summ.get(key, {})
-            seen.add(key)
+            # the summary covers the whole run: its duration goes on the pair's first event (a Gazebo pair can have several)
             add(type=e['kind'], pair=key, t=e['t'], sim_t=e['sim_t'], depth_m=st.get('max_depth_m', e['depth_m']),
-                force_n=None, duration_s=round(st['steps'] * step_s, 3) if st else None, source='sim_log')
+                force_n=None, duration_s=round(st['steps'] * step_s, 3) if st and key not in seen else None,
+                source='sim_log')
+            seen.add(key)
         for key, st in summ.items():  # a summary without its onset line (log truncated)
             if key not in seen:
                 add(type=st['kind'], pair=key, depth_m=st['max_depth_m'], force_n=None,
@@ -306,6 +346,21 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
             unmeasured.append('arm_links')
     else:
         unmeasured.append('arm_links')
+    gz_gaps = gazebo_link_log_gaps(link_log, sim_lines)
+    if link_log is not None:
+        sources.append('gazebo_link_contacts')
+        reasons.extend(gz_gaps)
+        if not gz_gaps:   # every sensor bound, self contact on: the link log measures the arm, lift and base
+            unmeasured = [u for u in unmeasured if u not in ('arm_links', 'tool_vs_world_from_sim_log')]
+        elif 'arm_links' not in unmeasured:
+            unmeasured.append('arm_links')
+    audit_measured = False
+    if audit is not None:
+        audit_measured = _apply_audit(audit, add, reasons, sources)
+        if audit_measured:
+            unmeasured = [u for u in unmeasured if u != 'arm_links']
+            reasons = [r for r in reasons if r != SELF_REASON]
+    tool_from_sim = link_log is not None and sim is not None and bool(sim['tool'] or sim['tool_summary'])
     if sim is None or 'arm_links' in unmeasured:
         notes.append('no arm-link contact record (Gazebo has none; MuJoCo writes its summary on shutdown): arm, lift '
                      'and base against the scene are not measured')
@@ -322,21 +377,23 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
     align = dict(method='none', offset_s=None, inside_fraction=None, force_samples=0, ambiguity_s=None)
     onset_outside = [e for e in events if e['type'] == 'tool_target_outside_stage' and e['source'] == 'sim_log']
 
-    def tool_events(off):
+    def tool_events(mapf):
         out = []
         times, forces = series
         if rows is not None:
             others = {}
             outside = {}
             for t, f, ents in rows:
-                w = t + off
+                w = mapf(t)
+                if w is None:
+                    continue
                 for ent in ents:
                     if _allowed(w, stage_win, stage_margin_s, ent):
                         continue
                     if is_target(ent):
                         if f > min_force_n:
                             outside.setdefault(ent, []).append((w, f))
-                    else:
+                    elif not tool_from_sim:   # the link log's TOOL_CONTACT lines name them; the CSV would count them twice
                         others.setdefault(ent, []).append((w, f))
             for typ, grp in (('tool_target_outside_stage', outside), ('tool_non_target', others)):
                 for ent, smp in grp.items():
@@ -344,8 +401,8 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                         out.append(dict(type=typ, pair='tool <-> ' + ent, t=a, duration_s=round(b - a, 3),
                                         depth_m=None, force_n=round(f, 2), source='contacts_csv'))
         else:
-            smp = [(t + off, f) for t, f in zip(times, forces)
-                   if f > min_force_n and not _allowed(t + off, stage_win, stage_margin_s)]
+            smp = [(mapf(t), f) for t, f in zip(times, forces)
+                   if f > min_force_n and mapf(t) is not None and not _allowed(mapf(t), stage_win, stage_margin_s)]
             for a, b, f in _intervals(smp, merge_gap_s):
                 if any(a - 1.0 <= e['t'] <= b + 1.0 for e in onset_outside if e['t'] is not None):
                     continue  # the plugin's own onset line already counts this touch
@@ -359,13 +416,42 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
         n_force = sum(1 for f in forces if f > min_force_n)
         align['force_samples'] = n_force
         offs = None
-        if wall_start is not None:
+        walls = getattr(read_contacts_csv, 'walls', []) if rows is not None else []
+        anchors = []
+        if sim is not None:
+            anchors = [(e['sim_t'], e['t']) for e in sim['tool'] + sim['unexpected'] if e['t'] is not None]
+        sim_start = None
+        if rows is not None and anchors and sim['tool']:
+            edge = next((r[0] for r in rows if r[2]), None)
+            if edge is not None:
+                sim_start = min(e['sim_t'] for e in sim['tool']) - edge
+        if len(walls) > 1:
+            offs = [piecewise_map(walls)]
+            align.update(method='sample_wall', offset_s=None, anchors=len(walls))
+        elif wall_start is not None and start_clock == 'wall':
             align.update(method='wall_start', offset_s=wall_start)
-            offs = [wall_start]
+            offs = [lambda t, o=wall_start: t + o]
+        elif wall_start is not None and sim_start is not None and len(anchors) >= 2:
+            pts = [(0.0, wall_start)] + [(sa - sim_start, w) for sa, w in anchors if sa - sim_start > 0]
+            offs = [piecewise_map(pts)]
+            span = max(a[0] for a in pts)
+            rate = (pts[-1][1] - pts[0][1]) / span if span > 0 else None
+            align.update(method='sim_wall_anchors', offset_s=None, anchors=len(pts) - 1, sim_start_s=round(sim_start, 3),
+                         mean_rate_wall_per_sim=round(rate, 3) if rate else None)
+            if len(pts) < 3:
+                reasons.append('only %d sim/wall anchor line(s) for the recording clock; at least 2 are needed'
+                               % (len(pts) - 1))
+        elif wall_start is not None:
+            reasons.append('the recording runs on sim time (real-time factor not 1) and there are fewer than 2 '
+                           'TOOL_CONTACT / UNEXPECTED_CONTACT lines with a sim and a wall clock to map it; the '
+                           'sidecar start alone is not a clock')
+            offs = [lambda t, o=wall_start: t + o]
+            align.update(method='wall_start_unreliable', offset_s=wall_start)
         elif stage_win and n_force:
             fit = fit_offset(times, forces, stage_only, min_force_n)
             frac = fit['best'] / fit['n_force']
             offs, amb = _offset_candidates(fit['optima'], 0)
+            offs = [lambda t, o=o: t + o for o in offs]
             align.update(method='force_fit', offset_s=fit['optima'][0], inside_fraction=round(frac, 4),
                          ambiguity_s=round(amb, 2), chance_fraction=round(fit['chance'], 4))
             bursts = len(_intervals([(t, f) for t, f in zip(times, forces) if f > min_force_n], 2.0))
@@ -380,11 +466,11 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                                % (100 * frac, 100 * fit['chance']))
             notes.append('the recording clock is fitted to the stage windows (no wall-start sidecar)')
         elif stage_win:
-            offs = [0.0]  # no force to align: the offset cannot matter for force events, contact names still need it
+            offs = [lambda t: t]  # no force to align: the offset cannot matter for force events, contact names still need it
             if rows is not None:
                 reasons.append('no contact force to align the recording with the stage windows')
         else:
-            offs = [0.0]
+            offs = [lambda t: t]
         worst = None
         for o in offs:
             ev = tool_events(o)
@@ -393,8 +479,10 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                 worst = (key, ev, o)
         for e in worst[1]:
             add(**e)
-        if align['offset_s'] is None:
-            align['offset_s'] = worst[2]
+        unjudged = sum(1 for t, f in zip(times, forces) if f > min_force_n and worst[2](t) is None)
+        if unjudged:
+            align['unjudged_force_samples'] = unjudged
+            reasons.append('%d force sample(s) fall outside the recording clock anchors and were not judged' % unjudged)
         if len(offs) > 1:
             notes.append('count is the worst of %d candidate alignments' % len(offs))
     elif run_csv or contacts_csv:
@@ -429,6 +517,51 @@ def score(manager_lines=None, sim_lines=None, run_csv=None, contacts_csv=None, *
                      min_force_n=min_force_n, bridge_gap_s=bridge_gap_s, exit_trail_s=exit_trail_s,
                      targets=sorted(known_targets)),
         alignment=align, sources=sources, notes=[n for n in notes if n])
+
+
+SELF_REASON = 'robot self-contact not measured (link_contacts_self_collide is off)'
+
+
+def _apply_audit(audit, add, reasons, sources):
+    """Add the offline audit's events; -> True when it checked states (so it measured self and arm-link contact)."""
+    sources.append('collision_audit')
+    states = audit.get('checked_states')
+    if not isinstance(states, (int, float)) or states <= 0:
+        reasons.append('collision_audit.json checked no states: it measures nothing')
+        return False
+    evs = audit.get('events') or []
+    if audit.get('count') is not None and int(audit['count']) != len(evs):
+        reasons.append('collision_audit.json count (%s) differs from its %d listed events' % (audit['count'], len(evs)))
+    for e in evs:
+        add(type=e.get('kind') or 'self', pair=e.get('pair') or '%s <-> %s' % (e.get('a'), e.get('b')), t=e.get('t'),
+            depth_m=e.get('depth_m'), force_n=None, duration_s=None, source='collision_audit')
+    return True
+
+
+def gazebo_link_log_gaps(link_log, sim_lines):
+    """Gazebo-specific reasons a zero is not proof (empty: the link log measures the arm, lift and base). link_log is the
+    parsed LINK_CONTACT_LOG header, None without one."""
+    if link_log is None:
+        return []
+    out = []
+    if not link_log['self_collide']:
+        out.append(SELF_REASON)
+    check = None
+    for ln in sim_lines or ():
+        m = _LINK_CHECK.search(ln)
+        if m:
+            check = m.groups()   # the last one: it is repeated at shutdown
+    if check is None:
+        out.append('sensor liveness unknown (no LINK_CONTACT_CHECK line)')
+    else:
+        inj, live, silent, prefix = check
+        if live == 'unknown':
+            out.append('sensor liveness unknown (gz topic list not available)')
+        elif silent != 'none' or int(live) < int(inj):
+            out.append(f'silent sensors, {int(inj) - int(live)} of {inj} never bound: {silent}')
+        if prefix.startswith('mismatch'):
+            out.append(f'robot_name mismatch ({prefix}): contacts are being dropped')
+    return out
 
 
 def merge_into_verify(verify, collisions):
