@@ -3,7 +3,7 @@
 
     python3 -m scenario_sync.room_gz gen          [room.yaml] OUT_DIR [--pad 0.065] [--step 0.05]
     python3 -m scenario_sync.room_gz stand-scenes [room.yaml] OUT_DIR PLAN_JSON [--pad 0.065] [--step 0.02]
-                                                  [--clearance 0.03] [--rim 0.05] [--ceiling]
+                                                  [--clearance 0.03] [--rim 0.10] [--ceiling]
 
 `gen` runs scenario_sync.room.generate (room.sdf, room_scene.json, ... the physical room, closed) and adds
 
@@ -17,7 +17,7 @@
 `stand-scenes` writes, for every stand of a room_plan.json (coverage_planner room_plan_tool), the point cloud MoveIt's
 planning scene gets while the base stands there, scene_stand_<id>.pcd in the world frame, 1 grid step apart: every face
 of the room at `clearance` in front of its physical face, except the contact patch of the faces the stand works on
-(the extent of its columns plus `rim`), which is at the tcp plane. The same convention as walls_scene.pcd of the
+(the extent of its columns plus `rim`, 0.10 m), which is at the tcp plane. The same convention as walls_scene.pcd of the
 single-wall pass (shift_wall_scene.py): the patch keeps the plane the plan uses so docking is unchanged, everything
 else keeps the arm's free-space approaches off the physical face.
 """
@@ -33,6 +33,8 @@ from . import room as _room
 
 TCP_PAST_FACE_M = 0.065      # the tcp plane lies this far behind the physical face (tool tip 6.5 cm short of the tcp)
 APPROACH_CLEARANCE_M = 0.03  # planning-scene wall in front of the physical face, off the contact patch
+PATCH_RIM_M = 0.10          # the contact patch extends this far beyond the stand's columns: the tool mount cylinder (radius 4 cm, its end on the
+                             # physical face at contact) must stay inside it, 5 cm left it in the scene plane at the lowest stroke ends (first runs)
 SPAWN_MARGIN_M = 0.6         # the origin must be at least this far from every wall (the robot starts there)
 
 
@@ -73,7 +75,7 @@ def _grid(lo, hi, step):
     return np.linspace(lo, hi, n + 1)
 
 
-def stand_cloud(spec, stand, plan_faces, pad=TCP_PAST_FACE_M, step=0.02, clearance=APPROACH_CLEARANCE_M, rim=0.05,
+def stand_cloud(spec, stand, plan_faces, pad=TCP_PAST_FACE_M, step=0.02, clearance=APPROACH_CLEARANCE_M, rim=PATCH_RIM_M,
                 ceiling=False):
     """(N, 4) x y z label for one stand. `stand` is a room_plan.json stand, `plan_faces` its top-level `faces`."""
     by_id = {int(f['patch_id']): f for f in plan_faces}
@@ -104,7 +106,7 @@ def stand_cloud(spec, stand, plan_faces, pad=TCP_PAST_FACE_M, step=0.02, clearan
 
 
 def write_stand_scenes(spec, plan_path, out_dir, pad=TCP_PAST_FACE_M, step=0.02, clearance=APPROACH_CLEARANCE_M,
-                       rim=0.05, ceiling=False):
+                       rim=PATCH_RIM_M, ceiling=False):
     with open(plan_path) as fh:
         plan = json.load(fh)
     if plan.get('format') != 'room_plan/1':
@@ -129,7 +131,7 @@ def main(argv=None):
     s.add_argument('args', nargs='+', help='[room.yaml] OUT_DIR PLAN_JSON')
     s.add_argument('--step', type=float, default=0.02)
     s.add_argument('--clearance', type=float, default=APPROACH_CLEARANCE_M)
-    s.add_argument('--rim', type=float, default=0.05)
+    s.add_argument('--rim', type=float, default=PATCH_RIM_M)
     s.add_argument('--ceiling', action='store_true')
     for p in (g, s):
         p.add_argument('--pad', type=float, default=TCP_PAST_FACE_M)

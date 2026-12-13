@@ -74,6 +74,11 @@ void clipWallsToBand(RoomScene & scene, double z_lo, double z_hi)
   if (!(z_hi > z_lo)) {
     throw std::invalid_argument("clipWallsToBand: z_hi must be above z_lo");
   }
+  if (scene.full_area_m2.empty()) {
+    for (const auto & p : scene.patches) {
+      scene.full_area_m2.push_back(p.width() * p.height());
+    }
+  }
   for (auto & p : scene.patches) {
     if (p.kind != SurfaceKind::kWall) {
       continue;
@@ -117,7 +122,8 @@ nlohmann::json roomPlanToJson(
     const auto & p = scene.patches[i];
     faces.push_back({{"patch_id", p.id}, {"name", scene.faces[i].name}, {"kind", surfaceKindName(p.kind)},
         {"normal", arr3(p.normal)}, {"origin", arr3(p.origin)}, {"u", arr3(p.u)}, {"v", arr3(p.v)},
-        {"u_range_m", {p.u_min, p.u_max}}, {"v_range_m", {p.v_min, p.v_max}}});
+        {"u_range_m", {p.u_min, p.u_max}}, {"v_range_m", {p.v_min, p.v_max}},
+        {"full_area_m2", i < scene.full_area_m2.size() ? scene.full_area_m2[i] : p.width() * p.height()}});
   }
   out["faces"] = faces;
 

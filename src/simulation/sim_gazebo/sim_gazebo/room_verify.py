@@ -75,7 +75,8 @@ def face_coverage(face, samples, swath=0.14, band=0.02, min_force=1.0, cell=0.02
     cells, hit = nu * nv, int(covered.sum())
     return {'patch_id': int(face['patch_id']), 'name': face.get('name', ''), 'kind': face.get('kind', 'wall'),
             'cells': cells, 'covered_cells': hit, 'coverage_percent': round(100.0 * hit / cells, 3),
-            'working_samples': working, 'area_m2': round((u1 - u0) * (v1 - v0), 4)}
+            'working_samples': working, 'area_m2': round((u1 - u0) * (v1 - v0), 4),
+            'full_area_m2': round(float(face.get('full_area_m2', (u1 - u0) * (v1 - v0))), 4)}
 
 
 def measure(plan, samples, swath=0.14, band=0.02, min_force=1.0, cell=0.02, min_coverage=0.95):
@@ -83,10 +84,16 @@ def measure(plan, samples, swath=0.14, band=0.02, min_force=1.0, cell=0.02, min_
     cells = sum(f['cells'] for f in faces)
     hit = sum(f['covered_cells'] for f in faces)
     total = round(100.0 * hit / cells, 3) if cells else 0.0
+    # of the whole faces: the band the plan was cut to (z_band_m) leaves the rest of a wall untouched, that is not hidden here
+    for f in faces:
+        f['coverage_of_full_face_percent'] = round(f['coverage_percent'] * f['area_m2'] / f['full_area_m2'], 3) if f['full_area_m2'] else 0.0
+    full = sum(f['full_area_m2'] for f in faces)
+    total_full = round(sum(f['coverage_percent'] / 100.0 * f['area_m2'] for f in faces) / full * 100.0, 3) if full else 0.0
     mn = min((f['coverage_percent'] for f in faces), default=0.0)
     return {'basis': 'tool point within band of the face plane with force >= min_force, footprint swath/2 on the face raster',
             'swath_m': swath, 'band_m': band, 'min_force_n': min_force, 'cell_m': cell, 'samples': int(len(samples)),
             'faces': faces, 'coverage_total_percent': total, 'coverage_min_face_percent': mn,
+            'coverage_total_of_full_faces_percent': total_full,
             'min_coverage_percent': round(100.0 * min_coverage, 3),
             'passed': bool(faces) and mn >= 100.0 * min_coverage,
             'z_band_m': plan.get('z_band_m'), 'plan_success': bool(plan.get('success', False))}
@@ -109,6 +116,7 @@ def render(block):
     lines = [f"{'face':<10}{'cells':>8}{'covered':>9}{'percent':>9}{'samples':>9}"]
     for f in block['faces']:
         lines.append(f"{f['name']:<10}{f['cells']:>8}{f['covered_cells']:>9}{f['coverage_percent']:>9.2f}{f['working_samples']:>9}")
+    lines.append(f"of the whole faces (band {block.get('z_band_m')}): {block['coverage_total_of_full_faces_percent']:.2f} %")
     lines.append(f"total {block['coverage_total_percent']:.2f} %, min face {block['coverage_min_face_percent']:.2f} % "
                  f"(needs {block['min_coverage_percent']:.0f} %): {'PASS' if block['passed'] else 'FAIL'}")
     return '\n'.join(lines)

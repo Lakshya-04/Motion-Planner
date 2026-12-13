@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <set>
 
 #include "manipulation_manager/core/mission_verify.hpp"
 #include "manipulation_manager/core/room_plan.hpp"
@@ -108,13 +109,57 @@ TEST(RoomPlan, ColumnsCarryTheirStandFaceAndWallDirection)
   EXPECT_NEAR(cols.intents[1].poses.front().y, 0.0, 1e-9);
 }
 
-TEST(RoomPlan, AWallThatIsNotVerticalIsRefused)
+namespace
+{
+// A stand that works on the ceiling (id 2): two strokes along x at y = -0.3 and 0.3, ends 1 m apart, at z = 2.665.
+J ceilingPlanJson(const std::string & kind, double nz)
 {
   auto j = roomPlanJson();
-  j["faces"][0]["normal"] = {0.0, 0.0, -1.0};
-  j["faces"][0]["kind"] = "ceiling";
-  const auto plan = parseRoomPlan(j.dump());
-  EXPECT_THROW(buildRoomColumns(plan, options()), std::runtime_error);
+  j["faces"].push_back({{"patch_id", 4}, {"name", "ceiling"}, {"kind", kind}, {"normal", {0.0, 0.0, nz}},
+      {"u_range_m", {-2.0, 2.0}}, {"v_range_m", {-1.5, 1.5}}});
+  J poses = J::array(), segs = J::array();
+  size_t i = 0;
+  for (const double y : {-0.3, 0.3}) {
+    for (const double x : {-0.5, 0.5}) {
+      poses.push_back({{"position", {{"x", x}, {"y", y}, {"z", 2.665}}}, {"orientation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}, {"w", 1.0}}}});
+    }
+    segs.push_back({{"start_index", i}, {"end_index", i + 1}});
+    i += 2;
+  }
+  j["stands"].push_back({{"id", 2}, {"x", 0.0}, {"y", 0.0}, {"yaw", 0.0}, {"corner", false},
+      {"faces", J::array({{{"patch_id", 4}, {"coverage", {{"path", {{"poses", poses}}}, {"segments", segs}}}}})}});
+  return j;
+}
+}  // namespace
+
+TEST(RoomPlan, ACeilingFaceGivesHorizontalStrokesWithTheWallDirectionUp)
+{
+  const auto plan = parseRoomPlan(ceilingPlanJson("ceiling", -1.0).dump());
+  const auto cols = buildRoomColumns(plan, options());
+  ASSERT_EQ(cols.intents.size(), 8U);   // 6 wall columns + 2 ceiling strokes
+  for (size_t c = 6; c < 8; ++c) {
+    EXPECT_EQ(cols.stand_of[c], 2U);
+    EXPECT_NEAR(cols.wall_dir[c].d[2], 1.0, 1e-12);   // toward the ceiling
+    const auto & poses = cols.intents[c].poses;
+    ASSERT_GE(poses.size(), 10U);                      // 1 m at 0.1 m steps
+    EXPECT_NEAR(poses.front().x, -0.5, 1e-9);
+    EXPECT_NEAR(poses.back().x, 0.5, 1e-9);
+    for (const auto & p : poses) {
+      EXPECT_NEAR(p.z, 2.665, 1e-12);
+      EXPECT_NEAR(p.y, poses.front().y, 1e-12);
+    }
+  }
+  EXPECT_EQ(cols.intents[6].label, "room_ceiling_column_6");
+  EXPECT_NEAR(cols.intents[6].poses.front().y, -0.3, 1e-12);
+  EXPECT_NEAR(cols.intents[7].poses.front().y, 0.3, 1e-12);
+  // the wall columns before it are unchanged
+  EXPECT_NEAR(cols.wall_dir[0].d[0], 1.0, 1e-12);
+}
+
+TEST(RoomPlan, AFloorOrATiltedFaceIsRefused)
+{
+  EXPECT_THROW(buildRoomColumns(parseRoomPlan(ceilingPlanJson("floor", 1.0).dump()), options()), std::runtime_error);
+  EXPECT_THROW(buildRoomColumns(parseRoomPlan(ceilingPlanJson("wall", -0.5).dump()), options()), std::runtime_error);
 }
 
 TEST(RoomPlan, StandPlaceholdersAreReplacedAndOtherTextIsKept)
@@ -145,6 +190,9 @@ TEST(RoomPlan, CoveragePerFaceAndInTotalFromTheColumnOutcomes)
   EXPECT_EQ(j.at("faces").size(), 2U);
   EXPECT_EQ(j.at("faces")[1].at("name"), "north");
   EXPECT_NEAR(j.at("coverage_total_percent").get<double>(), s.total_percent, 1e-12);
+  // the plan has no cut band here: the whole-face figures equal the band figures
+  EXPECT_NEAR(s.total_of_full_faces_percent, s.total_percent, 1e-9);
+  EXPECT_NEAR(s.faces[0].coverage_of_full_face_percent, s.faces[0].coverage_percent, 1e-9);
   // nothing run: zero everywhere, and a face without columns stays at zero
   const auto none = summarizeRoomCoverage(plan, cols, {}, {}, {});
   EXPECT_EQ(none.total_percent, 0.0);
@@ -168,4 +216,78 @@ TEST(RoomPlan, VerifyResultCarriesTheRoomBlockOnlyInRoomMode)
   EXPECT_NEAR(j["room"]["faces"][0]["coverage_percent"].get<double>(), 100.0, 1e-9);
   EXPECT_NEAR(j["room"]["faces"][1]["coverage_percent"].get<double>(), 90.0, 1e-9);
   EXPECT_NEAR(j["coverage_percent"].get<double>(), 100.0, 1e-9);   // the columns figure is unchanged
+}
+
+TEST(RoomPlan, ACutBandShowsAsLessThanTheWholeFace)
+{
+  auto j = roomPlanJson();
+  j["faces"][0]["full_area_m2"] = 12.0;   // the east face is 6 m2 in the plan, 12 m2 whole
+  const auto plan = parseRoomPlan(j.dump());
+  const auto cols = buildRoomColumns(plan, options());
+  const auto s = summarizeRoomCoverage(plan, cols, {0, 1, 2, 3, 4, 5}, {}, {});
+  EXPECT_NEAR(s.faces[0].coverage_percent, 100.0, 1e-9);
+  EXPECT_NEAR(s.faces[0].coverage_of_full_face_percent, 50.0, 1e-9);
+  EXPECT_NEAR(s.faces[1].coverage_of_full_face_percent, 90.0, 1e-9);   // an uncut face keeps its figure
+  EXPECT_NEAR(s.total_of_full_faces_percent, (100.0 * 6.0 + 90.0 * 8.0) / (12.0 + 8.0), 1e-9);
+  EXPECT_GT(s.total_percent, s.total_of_full_faces_percent);
+}
+
+TEST(RoomPlan, SplitStrokeCutsAtTheLimitAndNeighboursShareTheirBoundaryPose)
+{
+  std::vector<core_types::Pose> line;
+  for (int i = 0; i <= 32; ++i) {   // 1.6 m at 0.05 m
+    core_types::Pose p;
+    p.z = 0.6 + 0.05 * i;
+    line.push_back(p);
+  }
+  const auto pieces = splitStroke(line, 0.4);
+  ASSERT_EQ(pieces.size(), 4U);
+  for (size_t k = 0; k < pieces.size(); ++k) {
+    ASSERT_GE(pieces[k].size(), 2U);
+    EXPECT_LE(pieces[k].back().z - pieces[k].front().z, 0.4 + 1e-9);
+    if (k > 0) {
+      EXPECT_DOUBLE_EQ(pieces[k].front().z, pieces[k - 1].back().z);   // nothing between two pieces is left out
+    }
+  }
+  EXPECT_DOUBLE_EQ(pieces.front().front().z, 0.6);
+  EXPECT_DOUBLE_EQ(pieces.back().back().z, line.back().z);
+  EXPECT_EQ(splitStroke(line, 0.0).size(), 1U);     // 0 = off
+  EXPECT_EQ(splitStroke(line, 5.0).size(), 1U);     // already short enough
+  EXPECT_TRUE(splitStroke({}, 0.4).empty());
+  // a descending stroke keeps its direction in every piece
+  std::vector<core_types::Pose> down(line.rbegin(), line.rend());
+  for (const auto & p : splitStroke(down, 0.4)) {
+    EXPECT_GT(p.front().z, p.back().z);
+  }
+}
+
+TEST(RoomPlan, MaxStrokeMakesMoreColumnsThatStillCoverTheSameStretch)
+{
+  const auto plan = parseRoomPlan(roomPlanJson().dump());
+  const auto whole = buildRoomColumns(plan, options());
+  const auto cut = buildRoomColumns(plan, options(), 0.12);   // the columns are 0.3 m tall (z 1.0 to 1.3)
+  EXPECT_GT(cut.intents.size(), whole.intents.size());
+  std::set<std::string> labels;
+  for (size_t c = 0; c < cut.intents.size(); ++c) {
+    EXPECT_TRUE(labels.insert(cut.intents[c].label).second) << cut.intents[c].label;
+    const auto & p = cut.intents[c].poses;
+    ASSERT_GE(p.size(), 2U);
+    EXPECT_LE(std::abs(p.back().z - p.front().z), 0.12 + 1e-9);
+  }
+  // per stand and face the pieces span the same z range as the whole columns
+  auto range = [](const RoomColumns & r, size_t stand, size_t face) {
+      double lo = 1e9, hi = -1e9;
+      for (size_t c = 0; c < r.intents.size(); ++c) {
+        if (r.stand_of[c] != stand || r.face_of[c] != face) {continue;}
+        for (const auto & p : r.intents[c].poses) {lo = std::min(lo, p.z); hi = std::max(hi, p.z);}
+      }
+      return std::make_pair(lo, hi);
+    };
+  EXPECT_EQ(range(cut, 0, 0), range(whole, 0, 0));
+  EXPECT_EQ(range(cut, 1, 1), range(whole, 1, 1));
+  // the summary counts pieces: all pieces done = the face done
+  std::vector<size_t> all(cut.intents.size());
+  for (size_t i = 0; i < all.size(); ++i) {all[i] = i;}
+  const auto s = summarizeRoomCoverage(plan, cut, all, {}, {});
+  EXPECT_NEAR(s.faces[0].executed_share, 1.0, 1e-9);
 }

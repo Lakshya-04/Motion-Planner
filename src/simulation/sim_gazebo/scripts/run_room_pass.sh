@@ -1,8 +1,9 @@
 #!/bin/bash
-# The four walls of an enclosed room, end to end in the Gazebo sim (stage 1 of the room task; the ceiling is stage 2). The
+# The four walls and the ceiling of an enclosed room, end to end in the Gazebo sim (ROOM_PASS_CEILING=0: the four walls only, the
+# stage-1 behaviour, no ceiling slab in the world). The
 # Gazebo counterpart of run_multi_stand_pass.sh for a room instead of one wall; the manager is an action server
 # (run_on_start:=false) and one `execute_coverage` goal (multi_stand) runs the whole room:
-#   scenario_sync.room_gz gen        room.sdf (closed) / room_walls.sdf (no ceiling slab, what the sim loads), room_scene.json,
+#   scenario_sync.room_gz gen        room.sdf (closed, loaded with the ceiling) / room_walls.sdf (no ceiling slab), room_scene.json,
 #                                    plan/room_scene.json (every face `pad` m behind the physical face: the tcp plane)
 #   coverage_planner room_plan_tool  ordered stands inside the room, per stand the faces and columns it covers, per-face account
 #   scenario_sync.room_gz stand-scenes   one MoveIt scene cloud per stand (whole room in front of the faces, the stand's
@@ -14,7 +15,8 @@
 #   collision_score.py               when installed: the `collisions` block, merged the same way
 # The arm, dock, settle and speed knobs are those of run_multi_stand_pass.sh (MULTI_STAND_*, see its header: SPEED, SWATH, OVERLAP,
 # TOOL_YAW, TARGET, PRESS, STANDOFF, APPROACH_EXTRA, DOCK_ATTEMPTS, REACH_FRACTION, ARM_REACH, LIFT_STROKE, LIFT_COST_WEIGHT,
-# DOCK_SEED, DOCK_IK_SEEDED, DOCK_IK_CONTINUITY, RECOVERY_KEEPS_BRANCH, SETTLE_TIMEOUT, TCP_SETTLE, TCP_SETTLE_TOL, LAUNCH_ARGS,
+# DOCK_SEED, DOCK_IK_SEEDED, DOCK_IK_CONTINUITY (default true here, false in run_multi_stand_pass.sh: the Gazebo film run that worked used true; with false the
+# dock picked a different IK branch for every column), RECOVERY_KEEPS_BRANCH, SETTLE_TIMEOUT, TCP_SETTLE, TCP_SETTLE_TOL, LAUNCH_ARGS,
 # MANAGER_EXTRA, ARM_CONTROLLER is not supported here; GZ_POSITION_GAIN default 2.0, GZ_PASS_JOINT_LOG, GZ_PASS_STILLS).
 # Room knobs:
 #   ROOM_PASS_OUT=/tmp/room_pass     output directory
@@ -23,11 +25,24 @@
 #                                    room, at least 0.6 m from every wall (gen exits 3 otherwise)
 #   ROOM_PASS_REPO=<repo checkout>   the source tree with src/simulation/*/wall_world.py (needed by room.sdf generation unless
 #                                    SCENARIO_SYNC_REPO is set); also makes scenario_sync importable when it is not installed
+#   ROOM_PASS_CEILING=1              1 (default) = plan and work the ceiling too: the closed room.sdf is the world (the ceiling slab is a collision
+#                                    face for the arm, the lift and the tool; the collision scorer counts any contact), the planner gets
+#                                    --include-ceiling, every stand's scene has the ceiling; 0 = four walls, room_walls.sdf, as stage 1
+#   ROOM_PASS_CEILING_GAP=0.7        the arm base (lift + 1.17 m) stays this far below the ceiling plane: the lift stroke is cut to it (default 1.5 m becomes
+#                                    0.795 m in the default room). Third Gazebo run: strokes ended at lift 0.97 to 1.06 m with the shoulder link (origin 0.18 m above
+#                                    the arm base), upper arm and forearm (elbow at z 2.48) against the scene's ceiling plane (2.57 m); 0.5 m was too little
+#   ROOM_PASS_MAX_STROKE=0.4         cut every column into strokes of at most this many metres, each with its own dock (manager room_max_stroke_m, 0 = whole
+#                                    columns of 1.6 m: the arm's IK drifted along those, see docs/sim_gazebo.md); the single-wall passes use 0.3 m strokes
 #   ROOM_PASS_PAD=0.065              the tcp plane lies this far behind the physical face (the tool tip ends 6.5 cm short of the tcp)
-#   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.3,<room height - 0.3>). The whole wall height does not plan with the
-#                                    default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift): the planner finds no stand for the lowest and
-#                                    highest strokes, reports the face as not planned, and the pass stops
-#   ROOM_PASS_FOOTPRINT=0.35         base footprint radius for the stand planner; ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
+#   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.6,<room height - 0.4>). The whole wall height does not plan with the default arm
+#                                    (1.3 m reach, shoulder 1.17 m on a lift cut to stay under the ceiling); the second Gazebo run's stroke on a
+#                                    band starting at 0.4 stopped at about z 0.54 (the tool mount against the scene, and arm_upper_arm_link against
+#                                    lift_carriage_link at the lowest rows), so the lowest rows are not reached by this arm from a wall stand. Rows
+#                                    outside the band are reported as not covered (verify_result.json coverage_of_full_face_percent), not hidden
+#   ROOM_PASS_FOOTPRINT=0.55         base footprint radius for the stand planner: the generic base is a 0.9 x 0.6 m box (urdf generic_base.xacro), its
+#                                    corner circle is 0.54 m. 0.35 put the base front edge on the wall face (first Gazebo run: every plan from there collided with the scene); ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
+#   ROOM_PASS_REQUIRED_PERCENT=99.9  planned coverage every face needs for the plan to count as complete. The first Gazebo run's plan had 99.68 to 99.76 % on
+#                                    the walls (a sliver one 1 cm raster cell wide, at the 0.35 m footprint); lowering it is explicit, ALLOW_PARTIAL=1 is the blunt switch
 #   ROOM_PASS_CORNERS=0              1 (default) = corner stands serve the end columns of two walls; 0 = each wall takes its own
 #   ROOM_PASS_ALLOW_PARTIAL=1        run even when the plan does not cover every face (the accounts say which); default stops
 #   ROOM_PASS_SCENE_STEP=0.01        grid step of the per-stand scene clouds and ROOM_PASS_OCTOMAP_RES=0.01 the octomap resolution
@@ -50,6 +65,9 @@ DESC=$(ros2 pkg prefix mobile_manipulator_description)/share/mobile_manipulator_
 GZ_PROFILE=${STAND_PROFILE:-ur10e_telescopic}
 PROFILE=$DESC/config/profiles/$GZ_PROFILE.yaml
 PAD=${ROOM_PASS_PAD:-0.065}
+CEILING=${ROOM_PASS_CEILING:-1}
+WORLD_SDF=room.sdf; CEIL_PLAN=(--include-ceiling --ceiling-gap "${ROOM_PASS_CEILING_GAP:-0.7}"); CEIL_SCENE=(--ceiling)
+if [ "$CEILING" = 0 ]; then WORLD_SDF=room_walls.sdf; CEIL_PLAN=(); CEIL_SCENE=(); fi
 SCENE_STEP=${ROOM_PASS_SCENE_STEP:-0.01}
 OCTO_RES=${ROOM_PASS_OCTOMAP_RES:-0.01}
 
@@ -74,9 +92,9 @@ python3 -m scenario_sync.room_gz gen "${ROOM_ARGS[@]}" "$ROOM_DIR" --pad "$PAD" 
 RC=$?
 [ $RC -eq 3 ] && { echo "the world origin (the robot's spawn) is not inside the room by 0.6 m: move the room's centre (see $OUT/room_gen.log)"; exit 2; }
 [ $RC -ne 0 ] && { cat "$OUT/room_gen.log"; exit 2; }
-[ -f "$ROOM_DIR/room_walls.sdf" ] || { echo "no room_walls.sdf generated: set ROOM_PASS_REPO to the source checkout (see $OUT/room_gen.log)"; exit 2; }
+[ -f "$ROOM_DIR/$WORLD_SDF" ] || { echo "no $WORLD_SDF generated: set ROOM_PASS_REPO to the source checkout (see $OUT/room_gen.log)"; exit 2; }
 ROOM_H=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['room']['height'])" "$ROOM_DIR/room_manifest.json") || exit 2
-Z_BAND=${ROOM_PASS_Z_BAND:-0.3,$(python3 -c "print(round($ROOM_H - 0.3, 3))")}
+Z_BAND=${ROOM_PASS_Z_BAND:-0.6,$(python3 -c "print(round($ROOM_H - 0.4, 3))")}
 Z_LO=${Z_BAND%%,*}; Z_HI=${Z_BAND##*,}
 # the band clip makes the plan's z range; the manager keeps the same limits
 python3 - "$Z_LO" "$Z_HI" "$ROOM_H" <<'PY' || exit 2
@@ -86,10 +104,11 @@ if not 0.0 <= lo < hi <= h:
     sys.exit(f'ROOM_PASS_Z_BAND {lo},{hi}: need 0 <= lo < hi <= room height {h}')
 PY
 
-# 2. the plan for the four walls (the ceiling is stage 2): stands inside the room, columns per stand, per-face account
+# 2. the plan for the four walls and the ceiling: stands inside the room, columns per stand, per-face account
 ros2 run coverage_planner room_plan_tool --scene "$ROOM_DIR/plan/room_scene.json" --out "$OUT/room_plan.json" \
-  --start 0 0 --pad "$PAD" --z-band "$Z_LO" "$Z_HI" --arm-reach "${MULTI_STAND_ARM_REACH:-1.3}" --lift-max "${MULTI_STAND_LIFT_STROKE:-1.5}" \
-  --mount-z 1.17 --footprint "${ROOM_PASS_FOOTPRINT:-0.35}" --clearance "${ROOM_PASS_CLEARANCE:-0.10}" \
+  "${CEIL_PLAN[@]}" --start 0 0 --pad "$PAD" --z-band "$Z_LO" "$Z_HI" --arm-reach "${MULTI_STAND_ARM_REACH:-1.3}" --lift-max "${MULTI_STAND_LIFT_STROKE:-1.5}" \
+  --mount-z 1.17 --footprint "${ROOM_PASS_FOOTPRINT:-0.55}" --clearance "${ROOM_PASS_CLEARANCE:-0.10}" \
+  --required-percent "${ROOM_PASS_REQUIRED_PERCENT:-99.9}" \
   --swath "${MULTI_STAND_SWATH:-0.14}" --overlap "${MULTI_STAND_OVERLAP:-15.0}" --tool-yaw "${MULTI_STAND_TOOL_YAW:--90.0}" \
   $([ "${ROOM_PASS_CORNERS:-1}" = 0 ] && echo --no-corners) | tee "$OUT/room_plan.log"
 PRC=${PIPESTATUS[0]}
@@ -99,19 +118,21 @@ if [ $PRC -ne 0 ] && [ "${ROOM_PASS_ALLOW_PARTIAL:-0}" != 1 ]; then
 fi
 [ -s "$OUT/room_plan.json" ] || exit 2
 ROOM_PLAN=$OUT/room_plan.json
-python3 -m scenario_sync.room_gz stand-scenes "${ROOM_ARGS[@]}" "$OUT/scenes" "$ROOM_PLAN" --pad "$PAD" --step "$SCENE_STEP" || exit 2
+# the lift stroke the plan used (cut below the ceiling when it has one): the manager's dock IK gets the same limit
+LIFT_EFF=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['reach']['lift_max_m'])" "$ROOM_PLAN") || exit 2
+python3 -m scenario_sync.room_gz stand-scenes "${ROOM_ARGS[@]}" "$OUT/scenes" "$ROOM_PLAN" --pad "$PAD" --step "$SCENE_STEP" "${CEIL_SCENE[@]}" || exit 2
 SCENE0=$OUT/scenes/scene_stand_0.pcd
 
 summary_line() {
-  echo "room knobs: sim=gazebo profile=$GZ_PROFILE room=${ROOM_PASS_ROOM:-default} pad=$PAD z_band=${Z_LO}..${Z_HI} corners=${ROOM_PASS_CORNERS:-1}" \
+  echo "room knobs: sim=gazebo profile=$GZ_PROFILE room=${ROOM_PASS_ROOM:-default} pad=$PAD z_band=${Z_LO}..${Z_HI} corners=${ROOM_PASS_CORNERS:-1} ceiling=$CEILING" \
     "arm_reach=${MULTI_STAND_ARM_REACH:-1.3} lift_stroke=${MULTI_STAND_LIFT_STROKE:-1.5} swath=${MULTI_STAND_SWATH:-0.14} speed=${MULTI_STAND_SPEED:-0.01}" \
     "scene_step=$SCENE_STEP octomap_res=$OCTO_RES position_gain=${GZ_POSITION_GAIN:-0.1} out=$OUT"
 }
 
-# 3. the sim: the room without its ceiling slab, the robot at the world origin (odom starts there)
+# 3. the sim: the closed room (or, ROOM_PASS_CEILING=0, without its ceiling slab), the robot at the world origin (odom starts there)
 # shellcheck disable=SC2046
 eval gz_start sim_launch ros2 launch sim_gazebo sim.launch.py $(gz_sim_args) base_motion:=true \
-  world:=$ROOM_DIR/room_walls.sdf rviz_wall_scene:=$ROOM_DIR/room_scene.json rviz_plan_file:=$ROOM_PLAN ${MULTI_STAND_LAUNCH_ARGS:-}
+  world:=$ROOM_DIR/$WORLD_SDF rviz_wall_scene:=$ROOM_DIR/room_scene.json rviz_plan_file:=$ROOM_PLAN ${MULTI_STAND_LAUNCH_ARGS:-}
 gz_start stand_navigator ros2 run stand_navigator stand_navigator_node --ros-args -p base_profile:=$PROFILE
 
 # 4. manager parameters: an action server, room mode, the scene per stand
@@ -139,12 +160,13 @@ manipulation_manager:
     tcp_settle_tolerance_m: ${MULTI_STAND_TCP_SETTLE_TOL:-0.002}
     dock_seed_joint_state: ${MULTI_STAND_DOCK_SEED:-[0.1, 2.79, -2.80, -1.30, -2.20, -0.36, -1.5708]}
     dock_ik_seeded: ${MULTI_STAND_DOCK_IK_SEEDED:-false}
-    dock_ik_continuity: ${MULTI_STAND_DOCK_IK_CONTINUITY:-false}
+    dock_ik_continuity: ${MULTI_STAND_DOCK_IK_CONTINUITY:-true}
+    room_max_stroke_m: ${ROOM_PASS_MAX_STROKE:-0.4}
     dock_ik_reach_fraction: ${MULTI_STAND_REACH_FRACTION:-0.0}
     dock_ik_reach_m: ${MULTI_STAND_ARM_REACH:-1.3}
     dock_ik_lift_joint: 0
     dock_ik_lift_min_m: 0.0
-    dock_ik_lift_max_m: ${MULTI_STAND_LIFT_STROKE:-1.5}
+    dock_ik_lift_max_m: $LIFT_EFF
     dock_ik_lift_cost_weight: ${MULTI_STAND_LIFT_COST_WEIGHT:-2.0}
     recovery_keeps_branch: ${MULTI_STAND_RECOVERY_KEEPS_BRANCH:-false}
     dock_approach_extra_m: ${MULTI_STAND_APPROACH_EXTRA:-0.1}

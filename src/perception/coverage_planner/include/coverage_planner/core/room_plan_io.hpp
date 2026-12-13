@@ -28,6 +28,7 @@ struct RoomScene
   std::string frame_id{"odom"};
   std::vector<SurfacePatch> patches;     ///< In file order (ids as in the file).
   std::vector<RoomFaceInfo> faces;       ///< Parallel to `patches`.
+  std::vector<double> full_area_m2;      ///< Area of each face before clipWallsToBand (empty = not clipped, the patch area).
 };
 
 /// Reads room_scene.json (the wall_scene.json layout with a `kind` per entry). With

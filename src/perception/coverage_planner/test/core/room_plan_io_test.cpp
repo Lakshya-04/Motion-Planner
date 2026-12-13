@@ -87,6 +87,10 @@ TEST(RoomPlanIo, ClipsTheWallsToAHeightBand)
     EXPECT_NEAR(z_hi, 2.3, 1e-9);
     EXPECT_NEAR(z_lo, 0.3, 1e-9);
   }
+  ASSERT_EQ(scene.full_area_m2.size(), 4U);
+  EXPECT_NEAR(scene.full_area_m2[0], kW * kH, 1e-9);   // the uncut east wall
+  EXPECT_NEAR(scene.patches[0].width() * scene.patches[0].height(), kW * 2.0, 1e-9);
+  EXPECT_NEAR(roomPlanToJson(RoomCoveragePlan{}, scene, RoomPlanMeta{}).at("faces")[0].at("full_area_m2").get<double>(), kW * kH, 1e-9);
   EXPECT_THROW(clipWallsToBand(scene, 3.0, 4.0), std::invalid_argument);
   EXPECT_THROW(clipWallsToBand(scene, 1.0, 1.0), std::invalid_argument);
 }
@@ -136,4 +140,57 @@ TEST(RoomPlanIo, PlanFileHasEveryStandItsFacesAndAFullAccount)
     }
   }
   EXPECT_EQ(faces_seen.size(), 4U);   // every wall is worked on from some stand
+}
+
+TEST(RoomPlanIo, CeilingStandsCarryHorizontalStrokesOnTheCeilingPlane)
+{
+  auto scene = loadRoomScene(writeScene("room_scene_d.json"), true);
+  clipWallsToBand(scene, 0.3, 2.3);
+  auto o = options();
+  o.reach.lift_max_m = 1.0;   // the shoulder kept below the 2.6 m ceiling
+  const auto plan = planRoomCoverage(scene.patches, tool(), o);
+  ASSERT_EQ(plan.accounts.size(), 5U);
+  EXPECT_TRUE(plan.accounts[4].planned) << plan.accounts[4].message;
+  EXPECT_GE(plan.accounts[4].covered_percent, 99.9);
+  const auto j = roomPlanToJson(plan, scene, RoomPlanMeta{});
+  size_t ceiling_stands = 0;
+  for (const auto & st : j.at("stands")) {
+    for (const auto & f : st.at("faces")) {
+      if (f.at("kind") != "ceiling") {continue;}
+      ++ceiling_stands;
+      EXPECT_NEAR(f.at("normal")[2].get<double>(), -1.0, 1e-9);
+      for (const auto & ps : f.at("coverage").at("path").at("poses")) {
+        EXPECT_NEAR(ps.at("position").at("z").get<double>(), kH, 1e-6);   // on the plane
+      }
+      EXPECT_FALSE(f.at("coverage").at("segments").empty());
+    }
+  }
+  EXPECT_GE(ceiling_stands, 2U);
+}
+
+// The first Gazebo room run planned with a 0.35 m footprint disc for a 0.9 x 0.6 m box base: the front edge of the base
+// stood on the wall face, inside the planning scene (a plane 3 cm in front of the face), and every plan from there
+// collided. With the box's circumscribed radius (0.54 m) every corner of the box at every stand must stay clear of the
+// scene planes, whatever the stand's yaw.
+TEST(RoomPlanIo, BaseBoxAtEveryStandIsClearOfThePlanningSceneWalls)
+{
+  auto scene = loadRoomScene(writeScene("room_scene_e.json"), true);
+  clipWallsToBand(scene, 0.3, 2.3);
+  auto o = options();
+  o.reach.lift_max_m = 1.0;
+  o.reach.footprint_radius_m = 0.55;
+  o.reach.wall_clearance_m = 0.10;
+  const auto plan = planRoomCoverage(scene.patches, tool(), o);
+  ASSERT_FALSE(plan.stands.empty());
+  const double scene_x = kL / 2 - 0.03, scene_y = kW / 2 - 0.03;
+  for (const auto & st : plan.stands) {
+    for (const double sx : {-0.45, 0.45}) {
+      for (const double sy : {-0.3, 0.3}) {
+        const double x = st.xy.x() + sx * std::cos(st.yaw) - sy * std::sin(st.yaw);
+        const double y = st.xy.y() + sx * std::sin(st.yaw) + sy * std::cos(st.yaw);
+        EXPECT_LE(std::abs(x), scene_x - 0.02) << "stand " << st.xy.transpose() << " yaw " << st.yaw;
+        EXPECT_LE(std::abs(y), scene_y - 0.02) << "stand " << st.xy.transpose() << " yaw " << st.yaw;
+      }
+    }
+  }
 }
