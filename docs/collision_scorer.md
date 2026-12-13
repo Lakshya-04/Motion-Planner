@@ -17,7 +17,7 @@ A collision is anything else, one event per onset:
 | type | source |
 |---|---|
 | `self`, `link_world` (arm link, lift, base, tool mount against a robot or scene body) | MuJoCo `UNEXPECTED_CONTACT t=` lines |
-| `tool_non_target` (tool against another wall, ceiling, obstacle) | MuJoCo `TOOL_CONTACT t=` lines; Gazebo `run.csv.contacts.csv` entity names |
+| `tool_non_target` (tool against another wall, ceiling, obstacle) | MuJoCo and Gazebo `TOOL_CONTACT t=` lines; Gazebo `run.csv.contacts.csv` entity names when there are none |
 | `tool_target_outside_stage` (force above `--min-force-n`, 2 N, outside every window) | `run.csv` force column, or the Gazebo contacts CSV |
 
 Each event has time, pair, segment (the manager segment it fell in, or `between_segments`), duration, depth and force
@@ -63,9 +63,68 @@ world geom, again after a 50-scan break) and `TOOL_CONTACT_SUMMARY` (steps, dept
 Gaps: the link scan sees only penetrating pairs and logs one onset per pair for the whole run (a repeat is in the
 duration, not a new event); with no stage windows (no manager log) tool-on-wall timing is not judged.
 
-Gazebo: the recorder's `run.csv.contacts.csv` has what the tool touches and the force, so tool events are measured.
-There is no contact log for arm links, lift or base, so those are not measured in Gazebo (the scorer says so in
-`notes`). A cheap fix is a Gazebo contact sensor on every robot collision and a bridge to a recorder; not done here.
+Gazebo: the recorder's `run.csv.contacts.csv` has what the tool touches and the force. The Gazebo link-contact log adds the
+rest (code `sim_gazebo/link_contacts.py`, node `scripts/link_contact_log.py`, on by default, `link_contact_log:=false` turns it off):
+
+- gz-sim has no world-level contact topic; contacts come from `contact` sensors, one per collision. `sim.launch.py` injects one
+  into the robot description for every `<collision>` of every link (base, lift stages, arm links, tool mount; update rate 100 Hz,
+  published only while touching), bridges each to `/link_contacts/<link>`, and starts the node. The tool tip keeps its own sensor
+  (`/tool_contact/contacts`), which the node also reads.
+- The node prints one raw line per onset (new onset after 0.5 s without contact): `UNEXPECTED_CONTACT` for a link against a
+  world body (`[link_world]`) or another robot link (`[self]`), `TOOL_CONTACT` for the tool tip against a world body, with depth
+  and force, plus cumulative `*_SUMMARY` lines every 30 s and at shutdown. They go to the launch output, so they are in
+  `sim_launch.log`, where the scorer reads them; no new file format. Both sensors of a pair report it, the log keeps one. A header
+  line `LINK_CONTACT_LOG sensors=N self_collide=..` tells the scorer the log exists, so a run with no contact is a measured zero.
+- When `TOOL_CONTACT` lines exist the scorer takes the tool's non-target partners from them and ignores the CSV `others` column.
+- Designed contacts are ignored (`base_skid_link|ground`, `*wheel*|ground`).
+- Robot link against robot link needs `link_contacts_self_collide:=true` (model `self_collide`); gz skips self contact otherwise, and
+  DART never reports the two links of one joint. It is off by default because it changes the physics; the scorer notes it when off.
+
+Silent-zero guards:
+
+- Links joined by a fixed joint are lumped into their parent by the URDF to SDF conversion, which renames the collision
+  (`<parent>_fixed_joint_lump__<child>_collision`, accumulating down a chain). The injection leaves the lumping as the description
+  has it (preserving the fixed joint of a massless link such as `base_footprint` breaks the spawn: sdformat drops the model) and
+  puts each sensor on the surviving link, naming the collision by that rule, computed from the URDF's fixed-joint tree
+  (`link_contacts.lumped_collision`; the joints `gazebo_tags.xacro` preserves are respected). Log lines name the link a
+  collision came from, not the lump root.
+- The node checks at startup (every 5 s, up to 12 times) which injected sensor topics are missing from `gz topic -l` (a contact
+  sensor advertises its topic when created; it publishes messages only in contact, so silence alone proves nothing), and logs
+  `LINK_CONTACT_CHECK injected=N live=M silent_sensors=.. robot_prefix=ok|none_seen|mismatch:..`, again at shutdown. A robot_name
+  that does not match the contact names (every pair would be dropped as two world bodies) is logged as an error.
+- `collisions.json` has `verified` and `unverified_reasons`. A Gazebo zero is `verified: false` when the header is absent, the
+  check line is missing or says unknown, a sensor never bound, the prefix mismatches, or `link_contacts_self_collide` is off
+  ('robot self-contact not measured'). MuJoCo runs with the link scan are unaffected.
+- `unmeasured` lists `arm_links` for a Gazebo run unless the link log is live (check line: live equals injected, no silent sensor, prefix ok) and
+  self_collide is on; only then can a Gazebo run pass a gate that needs the arm links measured.
+- Self contact: `link_contacts_self_collide` must stay **false** with this robot. A Gazebo run with it on crashed gz sim (ODE
+  `aabbBound` assertion): the telescopic lift stages overlap by design (`UNEXPECTED_CONTACT t=0.000 lift_stage_2_link <->
+  lift_base_link [self] depth=0.1476`), and model-level `self_collide` turns that into huge constraint forces. There is no pair
+  filter, so the arg is documented as not usable here. Robot self contact is instead measured offline (next section); without that
+  audit a Gazebo run is `verified: false` with the reason 'robot self-contact not measured'.
+
+Not verified in a simulator: that the predicted lumped names are the ones sdformat gives for chains deeper than one fixed joint (the check line shows a miss), that `gz topic -l` lists a sensor
+topic before its first message, and the cost of about 30 sensors at 100 Hz (they publish only in contact).
+
+## Offline collision audit (`collision_audit.json`)
+
+A geometric self and robot-against-scene check of the states the run visited (an audit tool writes it; the scorer only reads
+it). Put it next to `run.csv`; `collision_score.py` picks it up and `score(..., audit=dict)` takes it parsed.
+
+    {"model": "planning_scene_acm",     # what was checked against what (free text; the allowed-collision matrix used)
+     "checked_states": 1200,            # number of robot states checked, must be > 0
+     "count": 1,                        # number of events, must equal len(events)
+     "events": [{"kind": "self",        # "self" (robot link against robot link) or "link_world"
+                 "pair": "arm_forearm_link <-> lift_stage_2_link",   # or "a" and "b" instead of "pair"
+                 "t": 1700000050.3,     # wall seconds, optional (gives the manager segment)
+                 "depth_m": 0.002}]}    # optional
+
+Effect: its events join the collision count (`source: collision_audit`, type from `kind`); with `checked_states > 0`, robot
+self contact and the arm links count as measured: `arm_links` leaves `unmeasured` and the Gazebo reason 'robot self-contact not
+measured' is dropped. Any other gap (a silent sensor, a prefix mismatch, an unknown clock) still makes the run unverified. An
+audit with no checked states, or a count that differs from its events, is itself an unverified reason. The audit checks
+planned or recorded states, not contact physics: it says the geometry never overlapped at those states, not that no touch
+happened between them.
 
 ## Existing runs (read only, no sidecar, so the clock is fitted)
 
