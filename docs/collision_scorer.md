@@ -47,7 +47,7 @@ contact classes the inputs cannot see (`arm_links` without a MuJoCo contact summ
 
 ## Clock
 
-The logs are wall clock, the CSVs seconds from the first sample. In MuJoCo the recording seconds are wall seconds;
+The Gazebo joint log (`joint_track_log.py`) is stamped in wall seconds too, with a `.start.json` sidecar, so the offline audit (docs/collision_audit.md) can be verified for Gazebo runs. The logs are wall clock, the CSVs seconds from the first sample. In MuJoCo the recording seconds are wall seconds;
 Gazebo's are sim seconds and the real-time factor is not 1 and not constant (a real run ran at about 0.2 to 0.3).
 So, in order:
 

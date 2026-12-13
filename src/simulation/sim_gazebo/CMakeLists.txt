@@ -22,6 +22,7 @@ if(BUILD_TESTING)
     ament_add_pytest_test(test_base_drive test/test_base_drive.py)
     ament_add_pytest_test(test_film_encode test/test_film_encode.py)
     ament_add_pytest_test(test_room_verify test/test_room_verify.py)
+    ament_add_pytest_test(test_joint_track_log test/test_joint_track_log.py)
   endif()
 endif()
 

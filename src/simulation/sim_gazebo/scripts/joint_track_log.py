@@ -17,10 +17,32 @@ import json
 import math
 import time
 
-import rclpy
-from rclpy.node import Node
-from sensor_msgs.msg import JointState
-from tf2_ros import Buffer, TransformListener
+BASE_COLUMNS = ['base_x', 'base_y', 'base_yaw']
+
+
+def header_row(names):
+    return ['t'] + list(names) + BASE_COLUMNS
+
+
+def format_row(t, names, positions, base):
+    """One CSV row: t seconds since the recorder start (wall clock, so it lines up with the wall-stamped manager.log;
+    Gazebo runs at a real-time factor below 1), one position per name (nan when missing), then base x, y, yaw."""
+    return ([f'{t:.3f}'] + [f'{positions.get(n, float("nan")):.5f}' for n in names] + [f'{v:.5f}' for v in base])
+
+
+def write_sidecar(out, wall_start):
+    """FILE.start.json: wall clock of t = 0, the sidecar collision_audit reads (docs/collision_audit.md)."""
+    with open(out + '.start.json', 'w') as f:
+        json.dump({'wall_start': wall_start, 'clock': 'wall'}, f)
+
+
+try:
+    import rclpy
+    from rclpy.node import Node
+    from sensor_msgs.msg import JointState
+    from tf2_ros import Buffer, TransformListener
+except ImportError:  # host tests of the pure functions above run without ROS
+    Node = object
 
 
 class JointTrackLog(Node):
@@ -29,14 +51,13 @@ class JointTrackLog(Node):
         self._base_frame = base_frame
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self)
-        with open(out + '.start.json', 'w') as f:
-            json.dump({'wall_start': time.time()}, f)
+        wall_start, self._t0 = time.time(), time.monotonic()
+        write_sidecar(out, wall_start)
         self._file = open(out, 'w', newline='')
         self._writer = csv.writer(self._file)
         self._header = False
         self._period = 1.0 / max(rate, 0.1)
         self._last = 0.0
-        self._t0 = time.monotonic()
         self.create_subscription(JointState, topic, self._on_state, 10)
 
     def _on_state(self, msg):
@@ -47,11 +68,9 @@ class JointTrackLog(Node):
         names = list(msg.name)
         if not self._header:
             self._names = names
-            self._writer.writerow(['t'] + names + ['base_x', 'base_y', 'base_yaw'])
+            self._writer.writerow(header_row(names))
             self._header = True
-        pos = dict(zip(names, msg.position))
-        self._writer.writerow([f'{now - self._t0:.3f}'] + [f'{pos.get(n, float("nan")):.5f}' for n in self._names]
-                              + [f'{v:.5f}' for v in self._base_pose()])
+        self._writer.writerow(format_row(now - self._t0, self._names, dict(zip(names, msg.position)), self._base_pose()))
         self._file.flush()
 
     def _base_pose(self):
