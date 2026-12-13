@@ -86,7 +86,7 @@ Two-stand wall passes (`run_multi_stand_pass.sh`) on main with the defaults of #
 
 The MuJoCo tall-wall run above, drawn from the recorded joint states with `render_run.py` at 20x (1752 s of simulated time in 88 s of video),
 with the contact force trace and a close-up of the tool (the gif is a smaller copy, 560 px wide at 6 fps; [mp4](docs/media/latest_mujoco_tall.mp4)). How the media is made:
-[docs/sim_mujoco.md](docs/sim_mujoco.md#rendering-photos-and-videos). There is no video of the Gazebo run (no film was recorded for it).
+[docs/sim_mujoco.md](docs/sim_mujoco.md#rendering-photos-and-videos).
 
 Filmed MuJoCo wall pass with a collision score (2026-12-07, `two_panels_tall`, JTAC contact controller at 0.02 m/s, stand navigation and wall dock on):
 every planned column was executed (100 % of the columns, 0 failed segments), peak contact force 37.8 N. The measured collision scorer
@@ -96,6 +96,20 @@ counts planned columns, not painted wall area; the scorer reads MuJoCo's own con
 ([#349](https://github.com/Lakshya-04/Motion-Planner/pull/349)) has not been run against this recording yet. Video: [mp4](docs/media/wall_pass_mujoco_filmed.mp4).
 
 ![A filmed two-panel MuJoCo wall pass with zero scored collisions](docs/media/wall_pass_mujoco_filmed.gif)
+
+Filmed Gazebo wall pass with a collision score (2026-12-13, single plain wall, manager pass at the default settings with contact connectors, median
+tool speed 0.0100 m/s): the manager finished with success (10 of 10 columns done, 0 partial, 0 failed; 8 connectors used, 0 fell back), all 2790
+target cells were painted (100 % by cells) and the peak contact force was 38.9 N. Two approach plans failed in the log (columns 0 and 4) and the
+columns still completed. The measured collision scorer ([docs/collision_scorer.md](docs/collision_scorer.md)) counts 0 collisions and its verdict is
+verified: the Gazebo link contact log had 13 of 13 sensors live and no unexpected link contact, and the offline planning-model audit
+([docs/collision_audit.md](docs/collision_audit.md)) found 0 events over 6175 checked states (arm, lift and base against the wall and against
+themselves). Limits: the audit checks the planning model's collision geometry at the recorded 10 Hz joint states, not Gazebo's physics; the
+Gazebo self-contact sensor itself stays off (it crashes the simulator on the telescopic lift's overlapping stages), so self contact rests on the
+audit; one run, not repeated; the video is the camera view at 24x real time (17 s). It is the single plain wall, not the enclosed room: the room pass
+has not completed in Gazebo (best run so far, run 5 of the room pass: 13.5 % of the planned band, cut off by its own timeout). Video:
+[mp4](docs/media/wall_pass_gazebo_filmed.mp4).
+
+![A filmed Gazebo wall pass with zero scored collisions](docs/media/wall_pass_gazebo_filmed.gif)
 
 Later runs, measured on the maintainer's machine (2 to 3 runs each, so small samples):
 
