@@ -5,20 +5,32 @@ Diagnostic for "the arm stops a few cm short of the commanded pose" in Gazebo: w
 controller_state topic (that is the plain joint_trajectory_controller's), so the measured positions are recorded and
 compared offline with the plan (manager.log ARMSTATE lines, the executed trajectories).
 
+Also the input of the offline collision audit (collision_audit, docs/collision_audit.md): columns t,<joints...>,
+base_x,base_y,base_yaw (the base_footprint pose in --base-frame, nan before the transform exists), and a sidecar
+FILE.start.json {"wall_start": wall clock of t = 0}, the same convention as run.csv.start.json.
+
 usage: joint_track_log.py --out FILE [--topic /joint_states] [--rate 10] [--timeout SEC]
 """
 import argparse
 import csv
+import json
+import math
 import time
 
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from tf2_ros import Buffer, TransformListener
 
 
 class JointTrackLog(Node):
-    def __init__(self, topic, out, rate):
+    def __init__(self, topic, out, rate, base_frame='odom'):
         super().__init__('joint_track_log')
+        self._base_frame = base_frame
+        self._tf = Buffer()
+        self._tf_listener = TransformListener(self._tf, self)
+        with open(out + '.start.json', 'w') as f:
+            json.dump({'wall_start': time.time()}, f)
         self._file = open(out, 'w', newline='')
         self._writer = csv.writer(self._file)
         self._header = False
@@ -35,11 +47,22 @@ class JointTrackLog(Node):
         names = list(msg.name)
         if not self._header:
             self._names = names
-            self._writer.writerow(['t'] + names)
+            self._writer.writerow(['t'] + names + ['base_x', 'base_y', 'base_yaw'])
             self._header = True
         pos = dict(zip(names, msg.position))
-        self._writer.writerow([f'{now - self._t0:.3f}'] + [f'{pos.get(n, float("nan")):.5f}' for n in self._names])
+        self._writer.writerow([f'{now - self._t0:.3f}'] + [f'{pos.get(n, float("nan")):.5f}' for n in self._names]
+                              + [f'{v:.5f}' for v in self._base_pose()])
         self._file.flush()
+
+    def _base_pose(self):
+        """(x, y, yaw) of base_footprint in the base frame, nan when the transform is not there yet."""
+        try:
+            tr = self._tf.lookup_transform(self._base_frame, 'base_footprint', rclpy.time.Time()).transform
+        except Exception:  # noqa: BLE001
+            return (float('nan'),) * 3
+        q = tr.rotation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        return tr.translation.x, tr.translation.y, yaw
 
     def close(self):
         self._file.close()
@@ -49,11 +72,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
     ap.add_argument('--topic', default='/joint_states')
+    ap.add_argument('--base-frame', default='odom', help='frame of the base_x/base_y/base_yaw columns')
     ap.add_argument('--rate', type=float, default=10.0)
     ap.add_argument('--timeout', type=float, default=0.0, help='stop after this many seconds (0 = until killed)')
     a = ap.parse_args()
     rclpy.init()
-    node = JointTrackLog(a.topic, a.out, a.rate)
+    node = JointTrackLog(a.topic, a.out, a.rate, a.base_frame)
     deadline = time.monotonic() + a.timeout if a.timeout > 0 else None
     try:
         while rclpy.ok() and (deadline is None or time.monotonic() < deadline):
