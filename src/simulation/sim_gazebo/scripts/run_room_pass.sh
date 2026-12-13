@@ -15,7 +15,8 @@
 #   collision_score.py               when installed: the `collisions` block, merged the same way
 # The arm, dock, settle and speed knobs are those of run_multi_stand_pass.sh (MULTI_STAND_*, see its header: SPEED, SWATH, OVERLAP,
 # TOOL_YAW, TARGET, PRESS, STANDOFF, APPROACH_EXTRA, DOCK_ATTEMPTS, REACH_FRACTION, ARM_REACH, LIFT_STROKE, LIFT_COST_WEIGHT,
-# DOCK_SEED, DOCK_IK_SEEDED, DOCK_IK_CONTINUITY, RECOVERY_KEEPS_BRANCH, SETTLE_TIMEOUT, TCP_SETTLE, TCP_SETTLE_TOL, LAUNCH_ARGS,
+# DOCK_SEED, DOCK_IK_SEEDED, DOCK_IK_CONTINUITY (default true here, false in run_multi_stand_pass.sh: the Gazebo film run that worked used true; with false the
+# dock picked a different IK branch for every column), RECOVERY_KEEPS_BRANCH, SETTLE_TIMEOUT, TCP_SETTLE, TCP_SETTLE_TOL, LAUNCH_ARGS,
 # MANAGER_EXTRA, ARM_CONTROLLER is not supported here; GZ_POSITION_GAIN default 2.0, GZ_PASS_JOINT_LOG, GZ_PASS_STILLS).
 # Room knobs:
 #   ROOM_PASS_OUT=/tmp/room_pass     output directory
@@ -27,8 +28,11 @@
 #   ROOM_PASS_CEILING=1              1 (default) = plan and work the ceiling too: the closed room.sdf is the world (the ceiling slab is a collision
 #                                    face for the arm, the lift and the tool; the collision scorer counts any contact), the planner gets
 #                                    --include-ceiling, every stand's scene has the ceiling; 0 = four walls, room_walls.sdf, as stage 1
-#   ROOM_PASS_CEILING_GAP=0.5        the shoulder (lift + 1.17 m) stays this far below the ceiling plane: the lift stroke is cut to it (default
-#                                    1.5 m becomes 0.995 m in the default room), so the ceiling plan assumes a 0.5 m room for the folded arm
+#   ROOM_PASS_CEILING_GAP=0.7        the arm base (lift + 1.17 m) stays this far below the ceiling plane: the lift stroke is cut to it (default 1.5 m becomes
+#                                    0.795 m in the default room). Third Gazebo run: strokes ended at lift 0.97 to 1.06 m with the shoulder link (origin 0.18 m above
+#                                    the arm base), upper arm and forearm (elbow at z 2.48) against the scene's ceiling plane (2.57 m); 0.5 m was too little
+#   ROOM_PASS_MAX_STROKE=0.4         cut every column into strokes of at most this many metres, each with its own dock (manager room_max_stroke_m, 0 = whole
+#                                    columns of 1.6 m: the arm's IK drifted along those, see docs/sim_gazebo.md); the single-wall passes use 0.3 m strokes
 #   ROOM_PASS_PAD=0.065              the tcp plane lies this far behind the physical face (the tool tip ends 6.5 cm short of the tcp)
 #   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.6,<room height - 0.4>). The whole wall height does not plan with the default arm
 #                                    (1.3 m reach, shoulder 1.17 m on a lift cut to stay under the ceiling); the second Gazebo run's stroke on a
@@ -62,7 +66,7 @@ GZ_PROFILE=${STAND_PROFILE:-ur10e_telescopic}
 PROFILE=$DESC/config/profiles/$GZ_PROFILE.yaml
 PAD=${ROOM_PASS_PAD:-0.065}
 CEILING=${ROOM_PASS_CEILING:-1}
-WORLD_SDF=room.sdf; CEIL_PLAN=(--include-ceiling --ceiling-gap "${ROOM_PASS_CEILING_GAP:-0.5}"); CEIL_SCENE=(--ceiling)
+WORLD_SDF=room.sdf; CEIL_PLAN=(--include-ceiling --ceiling-gap "${ROOM_PASS_CEILING_GAP:-0.7}"); CEIL_SCENE=(--ceiling)
 if [ "$CEILING" = 0 ]; then WORLD_SDF=room_walls.sdf; CEIL_PLAN=(); CEIL_SCENE=(); fi
 SCENE_STEP=${ROOM_PASS_SCENE_STEP:-0.01}
 OCTO_RES=${ROOM_PASS_OCTOMAP_RES:-0.01}
@@ -156,7 +160,8 @@ manipulation_manager:
     tcp_settle_tolerance_m: ${MULTI_STAND_TCP_SETTLE_TOL:-0.002}
     dock_seed_joint_state: ${MULTI_STAND_DOCK_SEED:-[0.1, 2.79, -2.80, -1.30, -2.20, -0.36, -1.5708]}
     dock_ik_seeded: ${MULTI_STAND_DOCK_IK_SEEDED:-false}
-    dock_ik_continuity: ${MULTI_STAND_DOCK_IK_CONTINUITY:-false}
+    dock_ik_continuity: ${MULTI_STAND_DOCK_IK_CONTINUITY:-true}
+    room_max_stroke_m: ${ROOM_PASS_MAX_STROKE:-0.4}
     dock_ik_reach_fraction: ${MULTI_STAND_REACH_FRACTION:-0.0}
     dock_ik_reach_m: ${MULTI_STAND_ARM_REACH:-1.3}
     dock_ik_lift_joint: 0

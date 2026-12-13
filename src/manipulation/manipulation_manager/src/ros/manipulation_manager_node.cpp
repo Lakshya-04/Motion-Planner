@@ -507,6 +507,8 @@ public:
     // A multi_stand goal then runs the plan's stands (each with its own wall) instead of planning stands for one wall;
     // {stand_id} and {wall_id} in stand_arrival_command are replaced per stand. Empty = single-wall behaviour, unchanged.
     room_plan_path_ = this->declare_parameter<std::string>("room_plan_path", "");
+    // Room mode: cut every column into strokes of at most this many metres (0 = the plan's columns as they are), each with its own dock.
+    room_max_stroke_m_ = this->declare_parameter<double>("room_max_stroke_m", 0.0);
     // A shell command that takes the wall out of the planning scene. With it (and the arrival command, which
     // puts the wall back) a failed retract or stow is retried once without the wall: a tool left in the
     // wall box has a start state in collision, and no planner will move it out of one.
@@ -1171,7 +1173,7 @@ private:
       const std::string out_frame = world_frame_.empty() ? frame_id_ : world_frame_;
       if (room_mode_) {
         room_plan_ = loadRoomPlan(room_plan_path_);
-        room_cols_ = buildRoomColumns(room_plan_, opt);
+        room_cols_ = buildRoomColumns(room_plan_, opt, room_max_stroke_m_);
         intents = room_cols_.intents;
         if (intents.empty()) {
           throw std::runtime_error("the room plan yields no column");
@@ -3561,6 +3563,7 @@ private:
   std::string arrival_command_template_;   ///< stand_arrival_command as configured (room mode substitutes per stand)
   std::string wall_clear_command_;
   std::string room_plan_path_;
+  double room_max_stroke_m_{0.0};
   bool room_mode_{false};                  ///< this task runs a room plan
   RoomPlan room_plan_;
   RoomColumns room_cols_;

@@ -90,7 +90,18 @@ struct RoomColumns
 /// yields no column adds none. @throws std::runtime_error for an invalid plan of a face, a face that is neither a vertical wall
 /// nor a ceiling. A ceiling's strokes are horizontal: each plan segment is one column, resampled along its polyline at
 /// `z_step_m`, and its wall direction is +z (the tool points up).
-RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions & base);
+///
+/// `max_stroke_m` > 0 cuts every column into strokes no longer than that (consecutive pieces share their boundary pose, so
+/// no stretch is left out), each its own column id with its own dock, press, contact and retract. A long stroke (a full wall
+/// height is 1.6 m) lets the arm's IK drift along it: in the second and third Gazebo runs the stroke ended after 25 of 32
+/// waypoints at lift 1.06 m (shoulder and elbow against the ceiling plane of the scene) or with the elbow down against the
+/// lift carriage, while the single-wall passes that worked use 0.3 m strokes. 0 = no cut (the plan's columns as they are).
+RoomColumns buildRoomColumns(
+  const RoomPlan & plan, const CoverageIntentOptions & base, double max_stroke_m = 0.0);
+
+/// The poses of `column` cut into pieces of at most `max_len_m` path length, neighbouring pieces sharing their boundary
+/// pose; a column that is short enough, or `max_len_m` <= 0, comes back as the only piece. Exposed for the tests.
+std::vector<std::vector<core_types::Pose>> splitStroke(const std::vector<core_types::Pose> & poses, double max_len_m);
 
 /// `command` with {stand_id} and {wall_id} replaced (the id of the stand and of the first face it works on), for the
 /// per-stand scene load; text without a placeholder is returned as it is.

@@ -871,9 +871,26 @@ column 1 dock failed; columns 2 to 4 approach failed (98 of the log's 120 trunca
 - Not explained: why `prime_continuity` and the stow alternate between failed and completed after a failed stroke (the arm is left near the scene after the
   truncation; each failure is a start state in collision or a planning timeout, not separated in the log).
 
+Third Gazebo run (`gazebo-room3`, band 0.6 to 2.2, 12 stands, stopped by hand): approaches mostly worked now, no stroke completed. North stand 0, each column
+is one 1.6 m stroke of 32 waypoints (0.052 m apart): column 0 (rising from z 0.60) 25 of 32 and stopped at tcp z 1.84, column 1 (descending from 2.15) 10 of 32
+and stopped at z 1.66, column 2 (rising) 25 of 32, z 1.80. Joint states at those stops, run through the profile's kinematics (the URDF of an earlier run, base at the
+stand): column 0 lift 1.06 m, arm base z 2.23, shoulder link origin 2.41, forearm origin 2.28; column 2 lift 0.97, forearm origin z 2.48 (elbow up); the scene's
+ceiling plane is z 2.57. The truncations match: `<octomap> <-> arm_shoulder_link`, `arm_upper_arm_link`, `arm_forearm_link` in columns 0 and 2 (the arm against the
+ceiling plane; the scene patch around the stroke is clear of the wall, checked in the cloud: patch x -0.55..0.55, z 0.5..2.3 at the tcp plane), and in column
+1 `arm_upper_arm_link <-> lift_carriage_link` at lift 0 with the elbow down (forearm origin z 0.98, below the shoulder at 1.35; joint 2 at -5.96 rad, another IK branch than
+column 0). So at least two causes, neither a wall-scene problem: (1) the lift runs up to 1.06 m along a long stroke although the dock was limited to 0.995 m
+(`dock_ik_lift_max_m` only limits the dock choice; the Cartesian stroke moves the lift freely), and with elbow-up the arm base plus shoulder and elbow reach the ceiling
+plane; (2) every column picked another IK branch: `dock_ik_continuity` was false in the room script, true in `gazebo-ng-film1_out`, whose
+strokes are 0.3 m long (z 1.0 to 1.3) against 1.6 m here. The `<octomap> <-> tool_mount_link` truncation in the same lines is not explained by the geometry (the mount's front end
+is on the face, inside the patch cut-out); it may be a neighbouring voxel of the patch edge or the stroke's next waypoint. Changes: strokes are cut into pieces of at most
+0.4 m (manager `room_max_stroke_m`, `ROOM_PASS_MAX_STROKE`; each piece docks again, so the IK branch and the lift are chosen per piece, the pieces share their boundary
+pose so nothing is left out), `dock_ik_continuity` defaults to true in the room script, and `ROOM_PASS_CEILING_GAP` is 0.7 (arm base 0.7 m under the ceiling plane,
+lift cap 0.795 m); the plan is still complete (12 stands, 7 on the ceiling). All three are inferences from the log and the kinematics, not tested in the simulator; the lift can
+still rise past the cap during a piece (nothing bounds it there), and one failed piece stalls its stand as before.
+
 Unverified, in the order the first run will probably show them:
 
-- Ceiling: the tool pointing up with the lift raised, the dock IK and approach/retract along z, the stow from a raised-arm pose, and the arm's clearance to the slab are all unrun. The planner assumes a shoulder 0.5 m below the ceiling plane (`ROOM_PASS_CEILING_GAP`); the manager does not itself keep the shoulder or the folded arm under the slab, only the scorer measures it. The ceiling stands are parametric (no RM4D map). A ceiling stand's base yaw is 0.
+- Ceiling: the tool pointing up with the lift raised, the dock IK and approach/retract along z, the stow from a raised-arm pose, and the arm's clearance to the slab are all unrun. The planner assumes the arm base 0.7 m below the ceiling plane (`ROOM_PASS_CEILING_GAP`); the manager does not itself keep the shoulder or the folded arm under the slab, only the scorer measures it. The ceiling stands are parametric (no RM4D map). A ceiling stand's base yaw is 0.
 
 - The stand poses are arm-base poses from a parametric reach model (a sphere around the shoulder, the lift moving it), never checked against the
   RM4D map or MoveIt IK; the lowest and highest strokes (near the floor, near the top of a 2.6 m wall) and the corner stands (the base at 45 degrees

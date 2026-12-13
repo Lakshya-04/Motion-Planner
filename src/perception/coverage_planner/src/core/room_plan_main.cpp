@@ -2,7 +2,7 @@
 // room_plan_io.hpp). ROS-free; the Gazebo and MuJoCo room passes call it before the manager starts.
 //   room_plan_tool --scene room_scene.json --out room_plan.json [--include-ceiling]
 //       [--z-band LO HI] [--start X Y] [--arm-reach 1.3] [--lift-min 0] [--lift-max 1.5] [--mount-z 1.17]
-//       [--footprint 0.55] [--clearance 0.10] [--stand-distance D] [--no-corners] [--ceiling-gap 0.5] [--required-percent 99.9]
+//       [--footprint 0.55] [--clearance 0.10] [--stand-distance D] [--no-corners] [--ceiling-gap 0.7] [--required-percent 99.9]
 //       [--swath 0.14] [--overlap 15] [--tool-yaw -90] [--resolution 0.01] [--pad 0.065]
 // Exit code 0 = every face planned, 1 = plan written but not complete (the accounts say which face), 2 = bad input.
 #include <algorithm>
@@ -80,7 +80,7 @@ int main(int argc, char ** argv)
     if (ceiling) {
       for (const auto & p : scene.patches) {
         if (p.kind == SurfaceKind::kCeiling) {
-          const double cap = p.origin.z() - get("--ceiling-gap", 0.5) - o.reach.arm_mount_offset_z;
+          const double cap = p.origin.z() - get("--ceiling-gap", 0.7) - o.reach.arm_mount_offset_z;
           o.reach.lift_max_m = std::min(o.reach.lift_max_m, cap);
         }
       }

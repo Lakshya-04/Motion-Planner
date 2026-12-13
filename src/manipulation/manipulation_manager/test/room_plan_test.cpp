@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <set>
 
 #include "manipulation_manager/core/mission_verify.hpp"
 #include "manipulation_manager/core/room_plan.hpp"
@@ -229,4 +230,64 @@ TEST(RoomPlan, ACutBandShowsAsLessThanTheWholeFace)
   EXPECT_NEAR(s.faces[1].coverage_of_full_face_percent, 90.0, 1e-9);   // an uncut face keeps its figure
   EXPECT_NEAR(s.total_of_full_faces_percent, (100.0 * 6.0 + 90.0 * 8.0) / (12.0 + 8.0), 1e-9);
   EXPECT_GT(s.total_percent, s.total_of_full_faces_percent);
+}
+
+TEST(RoomPlan, SplitStrokeCutsAtTheLimitAndNeighboursShareTheirBoundaryPose)
+{
+  std::vector<core_types::Pose> line;
+  for (int i = 0; i <= 32; ++i) {   // 1.6 m at 0.05 m
+    core_types::Pose p;
+    p.z = 0.6 + 0.05 * i;
+    line.push_back(p);
+  }
+  const auto pieces = splitStroke(line, 0.4);
+  ASSERT_EQ(pieces.size(), 4U);
+  for (size_t k = 0; k < pieces.size(); ++k) {
+    ASSERT_GE(pieces[k].size(), 2U);
+    EXPECT_LE(pieces[k].back().z - pieces[k].front().z, 0.4 + 1e-9);
+    if (k > 0) {
+      EXPECT_DOUBLE_EQ(pieces[k].front().z, pieces[k - 1].back().z);   // nothing between two pieces is left out
+    }
+  }
+  EXPECT_DOUBLE_EQ(pieces.front().front().z, 0.6);
+  EXPECT_DOUBLE_EQ(pieces.back().back().z, line.back().z);
+  EXPECT_EQ(splitStroke(line, 0.0).size(), 1U);     // 0 = off
+  EXPECT_EQ(splitStroke(line, 5.0).size(), 1U);     // already short enough
+  EXPECT_TRUE(splitStroke({}, 0.4).empty());
+  // a descending stroke keeps its direction in every piece
+  std::vector<core_types::Pose> down(line.rbegin(), line.rend());
+  for (const auto & p : splitStroke(down, 0.4)) {
+    EXPECT_GT(p.front().z, p.back().z);
+  }
+}
+
+TEST(RoomPlan, MaxStrokeMakesMoreColumnsThatStillCoverTheSameStretch)
+{
+  const auto plan = parseRoomPlan(roomPlanJson().dump());
+  const auto whole = buildRoomColumns(plan, options());
+  const auto cut = buildRoomColumns(plan, options(), 0.12);   // the columns are 0.3 m tall (z 1.0 to 1.3)
+  EXPECT_GT(cut.intents.size(), whole.intents.size());
+  std::set<std::string> labels;
+  for (size_t c = 0; c < cut.intents.size(); ++c) {
+    EXPECT_TRUE(labels.insert(cut.intents[c].label).second) << cut.intents[c].label;
+    const auto & p = cut.intents[c].poses;
+    ASSERT_GE(p.size(), 2U);
+    EXPECT_LE(std::abs(p.back().z - p.front().z), 0.12 + 1e-9);
+  }
+  // per stand and face the pieces span the same z range as the whole columns
+  auto range = [](const RoomColumns & r, size_t stand, size_t face) {
+      double lo = 1e9, hi = -1e9;
+      for (size_t c = 0; c < r.intents.size(); ++c) {
+        if (r.stand_of[c] != stand || r.face_of[c] != face) {continue;}
+        for (const auto & p : r.intents[c].poses) {lo = std::min(lo, p.z); hi = std::max(hi, p.z);}
+      }
+      return std::make_pair(lo, hi);
+    };
+  EXPECT_EQ(range(cut, 0, 0), range(whole, 0, 0));
+  EXPECT_EQ(range(cut, 1, 1), range(whole, 1, 1));
+  // the summary counts pieces: all pieces done = the face done
+  std::vector<size_t> all(cut.intents.size());
+  for (size_t i = 0; i < all.size(); ++i) {all[i] = i;}
+  const auto s = summarizeRoomCoverage(plan, cut, all, {}, {});
+  EXPECT_NEAR(s.faces[0].executed_share, 1.0, 1e-9);
 }

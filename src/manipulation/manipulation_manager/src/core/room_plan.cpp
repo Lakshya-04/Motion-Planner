@@ -165,7 +165,40 @@ RoomPlan loadRoomPlan(const std::string & path)
   return parseRoomPlan(ss.str());
 }
 
-RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions & base)
+std::vector<std::vector<core_types::Pose>> splitStroke(const std::vector<core_types::Pose> & poses, double max_len_m)
+{
+  std::vector<std::vector<core_types::Pose>> out;
+  if (poses.empty()) {
+    return out;
+  }
+  if (max_len_m <= 0.0 || poses.size() < 3) {
+    out.push_back(poses);
+    return out;
+  }
+  const auto dist = [](const core_types::Pose & a, const core_types::Pose & b) {
+      return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+    };
+  std::vector<core_types::Pose> piece{poses.front()};
+  double len = 0.0;
+  for (size_t i = 1; i < poses.size(); ++i) {
+    const double step = dist(poses[i - 1], poses[i]);
+    if (len + step > max_len_m + 1e-9 && piece.size() >= 2) {
+      out.push_back(piece);                // the boundary pose starts the next piece too
+      piece.assign(1, poses[i - 1]);
+      len = 0.0;
+    }
+    piece.push_back(poses[i]);
+    len += step;
+  }
+  if (piece.size() >= 2) {
+    out.push_back(piece);
+  } else if (out.empty()) {
+    out.push_back(piece);
+  }
+  return out;
+}
+
+RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions & base, double max_stroke_m)
 {
   std::map<uint32_t, size_t> face_index;
   for (size_t i = 0; i < plan.faces.size(); ++i) {
@@ -188,6 +221,15 @@ RoomColumns buildRoomColumns(const RoomPlan & plan, const CoverageIntentOptions 
         throw std::runtime_error(
                 "room plan: face " + face.name + " is a " + face.kind + " (only walls and the ceiling are supported)");
       }
+      std::vector<CoverageSegmentIntent> cut;
+      for (auto & c : columns) {
+        for (auto & piece : splitStroke(c.poses, max_stroke_m)) {
+          CoverageSegmentIntent n = c;
+          n.poses = std::move(piece);
+          cut.push_back(std::move(n));
+        }
+      }
+      columns = std::move(cut);
       for (auto & c : columns) {
         // the collision scorer parses room_<face>_column_<n>_<stage> (face_of / stage_of): n is the column id
         c.label = "room_" + face.name + "_column_" + std::to_string(out.intents.size());
