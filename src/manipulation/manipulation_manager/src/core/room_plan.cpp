@@ -102,6 +102,7 @@ RoomPlan parseRoomPlan(const std::string & json_text)
       const auto & ur = f.at("u_range_m");
       const auto & vr = f.at("v_range_m");
       face.area_m2 = (ur.at(1).get<double>() - ur.at(0).get<double>()) * (vr.at(1).get<double>() - vr.at(0).get<double>());
+      face.full_area_m2 = f.value("full_area_m2", face.area_m2);
       index_of[face.patch_id] = plan.faces.size();
       plan.faces.push_back(face);
     }
@@ -226,6 +227,7 @@ RoomCoverageSummary summarizeRoomCoverage(
     out.faces[i].name = plan.faces[i].name;
     out.faces[i].kind = plan.faces[i].kind;
     out.faces[i].area_m2 = plan.faces[i].area_m2;
+    out.faces[i].full_area_m2 = plan.faces[i].full_area_m2;
     out.faces[i].planned_percent = plan.faces[i].planned_percent;
   }
   for (size_t c = 0; c < columns.intents.size(); ++c) {
@@ -242,7 +244,7 @@ RoomCoverageSummary summarizeRoomCoverage(
       ++fc.columns_failed;
     }
   }
-  double area = 0.0, weighted = 0.0;
+  double area = 0.0, weighted = 0.0, full_area = 0.0, weighted_full = 0.0;
   bool first = true;
   for (size_t i = 0; i < out.faces.size(); ++i) {
     auto & fc = out.faces[i];
@@ -250,10 +252,14 @@ RoomCoverageSummary summarizeRoomCoverage(
     fc.coverage_percent = fc.planned_percent * fc.executed_share;
     area += fc.area_m2;
     weighted += fc.coverage_percent * fc.area_m2;
+    fc.coverage_of_full_face_percent = fc.full_area_m2 > 0.0 ? fc.coverage_percent * fc.area_m2 / fc.full_area_m2 : 0.0;
+    full_area += fc.full_area_m2;
+    weighted_full += fc.coverage_percent * fc.area_m2;
     out.min_face_percent = first ? fc.coverage_percent : std::min(out.min_face_percent, fc.coverage_percent);
     first = false;
   }
   out.total_percent = area > 0.0 ? weighted / area : 0.0;
+  out.total_of_full_faces_percent = full_area > 0.0 ? weighted_full / full_area : 0.0;
   return out;
 }
 
@@ -261,14 +267,15 @@ nlohmann::json roomCoverageToJson(const RoomCoverageSummary & s, const RoomPlan 
 {
   nlohmann::json faces = nlohmann::json::array();
   for (const auto & f : s.faces) {
-    faces.push_back({{"patch_id", f.patch_id}, {"name", f.name}, {"kind", f.kind}, {"area_m2", f.area_m2},
+    faces.push_back({{"patch_id", f.patch_id}, {"name", f.name}, {"kind", f.kind}, {"area_m2", f.area_m2}, {"full_area_m2", f.full_area_m2},
         {"planned_percent", f.planned_percent}, {"columns_total", f.columns_total}, {"columns_done", f.columns_done},
         {"columns_partial", f.columns_partial}, {"columns_failed", f.columns_failed},
-        {"executed_share", f.executed_share}, {"coverage_percent", f.coverage_percent}});
+        {"executed_share", f.executed_share}, {"coverage_percent", f.coverage_percent},
+        {"coverage_of_full_face_percent", f.coverage_of_full_face_percent}});
   }
   return {{"basis", "planned face coverage scaled by the share of its strokes whose columns are done (not measured)"},
     {"plan_success", plan.success}, {"stands", plan.stands.size()}, {"faces", faces},
-    {"coverage_total_percent", s.total_percent}, {"coverage_min_face_percent", s.min_face_percent}};
+    {"coverage_total_percent", s.total_percent}, {"coverage_total_of_full_faces_percent", s.total_of_full_faces_percent}, {"coverage_min_face_percent", s.min_face_percent}};
 }
 
 }  // namespace manipulation_manager

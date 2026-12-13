@@ -40,6 +40,7 @@ struct RoomFace
   std::string kind;                    ///< "wall" | "ceiling" | "floor"
   std::array<double, 3> normal{0.0, 0.0, 0.0};   ///< into the room
   double area_m2{0.0};
+  double full_area_m2{0.0};            ///< the face before the plan's height band cut it (= area_m2 when not cut)
   double planned_percent{0.0};         ///< the planner's account (0 until `accounts` is read)
   bool planned{false};
   size_t stands{0};
@@ -101,6 +102,7 @@ struct FaceCoverage
   std::string name;
   std::string kind;
   double area_m2{0.0};
+  double full_area_m2{0.0};
   double planned_percent{0.0};
   size_t columns_total{0};
   size_t columns_done{0};
@@ -108,12 +110,14 @@ struct FaceCoverage
   size_t columns_failed{0};
   double executed_share{0.0};          ///< 0..1, strokes (pose count) of done columns over all strokes of the face
   double coverage_percent{0.0};        ///< planned_percent * executed_share
+  double coverage_of_full_face_percent{0.0};   ///< coverage_percent * area / full area: the band left out counts as not covered
 };
 
 struct RoomCoverageSummary
 {
   std::vector<FaceCoverage> faces;
-  double total_percent{0.0};           ///< area-weighted over the faces
+  double total_percent{0.0};           ///< area-weighted over the faces (of the planned band)
+  double total_of_full_faces_percent{0.0};   ///< the same over the whole faces
   double min_face_percent{0.0};
 };
 

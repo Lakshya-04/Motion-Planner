@@ -814,10 +814,10 @@ ROOM_PASS_REPO=$PWD ROOM_PASS_OUT=/tmp/room_pass GZ_POSITION_GAIN=2.0 \
   src/simulation/sim_gazebo/scripts/run_room_pass.sh        # or ros2 run sim_gazebo run_room_pass.sh
 ```
 
-`ROOM_PASS_REPO` is the source checkout (the room generators read `sim_gazebo/wall_world.py` from it). The default height band is 0.3 m to
-(room height - 0.3 m): with the default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift) `room_plan_tool` finds no stand for the full
+`ROOM_PASS_REPO` is the source checkout (the room generators read `sim_gazebo/wall_world.py` from it). The default height band is 0.6 m to
+(room height - 0.4 m): with the default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift) `room_plan_tool` finds no stand for the full
 0 to 2.6 m wall (checked offline: every wall reported not planned), so a full-height request stops the pass; `ROOM_PASS_Z_BAND` changes the band, and the
-coverage figures are relative to it. The header of the script lists every knob; the arm, dock and speed knobs are those of `run_multi_stand_pass.sh`
+coverage figures of the plan are relative to it (the verify result also gives them as a share of the whole faces). The header of the script lists every knob; the arm, dock and speed knobs are those of `run_multi_stand_pass.sh`
 (`MULTI_STAND_*`). The flow:
 
 1. (Ceiling: the closed `room.sdf` is the world, `room_plan_tool --include-ceiling --ceiling-gap 0.5` plans it, `stand-scenes --ceiling` puts the slab in every stand's scene, the manager's `dock_ik_lift_max_m` follows the cut lift, and the slab is a collision face for the scorer: any arm, lift or tool contact with `room_ceiling` outside a ceiling contact stage counts.) `scenario_sync.room_gz gen` writes the room (default 4 x 3 x 2.6 m, centred on the origin: `docs/scenario_sync.md`): `room_walls.sdf`
@@ -852,6 +852,24 @@ count (4 walls and the ceiling at a 0.14 m swath), not a retry loop; the 99.68 %
 an explicit `ROOM_PASS_REQUIRED_PERCENT`. Not shown by the log and not fixed: why the stow failed from the end pose of stand 0 (the arm may have been left
 in collision with the scene by the failed columns; the wall-out recovery ran without effect), whether the arm's own reach and the `arm_upper_arm_link
 <-> lift_carriage_link` collisions (288 lines) disappear at a clear stand. With the footprint fixed these are the next suspects, not a conclusion.
+
+Second Gazebo run (`gazebo-room2`, 0.55 m footprint, band 0.4 to 2.2, stopped after 7 minutes): north wall, stand 0 only. Column 0: approach, dock and press
+completed; the contact stroke stopped at 32 of 36 waypoints (the stroke runs from z 2.14 down, so it stopped near z 0.5, 0.1 m above the band's lowest row)
+with `collision truncation` `<octomap> <-> tool_mount_link` and `arm_upper_arm_link <-> lift_carriage_link`, and "no jump-safe collision-free configuration";
+column 1 dock failed; columns 2 to 4 approach failed (98 of the log's 120 truncations are `<octomap> <-> tool_mount_link`, 11 are the upper arm against the lift carriage,
+6 forearm against the octomap), column 3's approach started at z 0.399. What this run supports and what it does not:
+- Real and fixed: the scene patch around a stand's strokes had a 5 cm rim, the tool mount is a cylinder of 4 cm radius whose front end sits on the physical face at
+  contact (generic_tool.xacro: length 0.1 m, tcp 0.165 m, pad 1 cm), so at the stroke ends the mount was 1 cm from the scene plane that lies 3 cm in front of the
+  face: truncation there. The rim is now 0.10 m (`--rim`, `PATCH_RIM_M`).
+- Probably real, not fixed by a parameter: the upper arm against the lift carriage at the lowest rows (lift near 0, arm folded down). That is a reach limit
+  of this arm on this lift at the stand distance (0.85 m from the north wall to the arm base), not a planning-scene error; the parametric reach model of the
+  planner says the sphere around the shoulder reaches z 0.4, the real posture with the tool square to the wall does not. The default band now starts at 0.6 m
+  (`docs/reachability.md` reports 0.6 to 2.0 m reachable at 0.85 of the reach for a wall 0.72 m away). That is a choice from those documents and the log, not a
+  measurement of this arm: whether 0.6 m works is what the next run shows. Rows below the band are not covered and are reported as such: the plan file
+  carries each face's `full_area_m2`, the manager's `room` block has `coverage_of_full_face_percent` and `coverage_total_of_full_faces_percent`, and
+  `room_verify.py` the same from the recording, so a pass with the band cut shows well below 100 % of the whole walls.
+- Not explained: why `prime_continuity` and the stow alternate between failed and completed after a failed stroke (the arm is left near the scene after the
+  truncation; each failure is a start state in collision or a planning timeout, not separated in the log).
 
 Unverified, in the order the first run will probably show them:
 

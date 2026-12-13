@@ -30,9 +30,11 @@
 #   ROOM_PASS_CEILING_GAP=0.5        the shoulder (lift + 1.17 m) stays this far below the ceiling plane: the lift stroke is cut to it (default
 #                                    1.5 m becomes 0.995 m in the default room), so the ceiling plan assumes a 0.5 m room for the folded arm
 #   ROOM_PASS_PAD=0.065              the tcp plane lies this far behind the physical face (the tool tip ends 6.5 cm short of the tcp)
-#   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.3,<room height - 0.3>). The whole wall height does not plan with the
-#                                    default arm (1.3 m reach, shoulder 1.17 m on a 1.5 m lift): the planner finds no stand for the lowest and
-#                                    highest strokes, reports the face as not planned, and the pass stops
+#   ROOM_PASS_Z_BAND="lo,hi"         wall height band to cover in m (default 0.6,<room height - 0.4>). The whole wall height does not plan with the default arm
+#                                    (1.3 m reach, shoulder 1.17 m on a lift cut to stay under the ceiling); the second Gazebo run's stroke on a
+#                                    band starting at 0.4 stopped at about z 0.54 (the tool mount against the scene, and arm_upper_arm_link against
+#                                    lift_carriage_link at the lowest rows), so the lowest rows are not reached by this arm from a wall stand. Rows
+#                                    outside the band are reported as not covered (verify_result.json coverage_of_full_face_percent), not hidden
 #   ROOM_PASS_FOOTPRINT=0.55         base footprint radius for the stand planner: the generic base is a 0.9 x 0.6 m box (urdf generic_base.xacro), its
 #                                    corner circle is 0.54 m. 0.35 put the base front edge on the wall face (first Gazebo run: every plan from there collided with the scene); ROOM_PASS_CLEARANCE=0.10 extra distance from every wall
 #   ROOM_PASS_REQUIRED_PERCENT=99.9  planned coverage every face needs for the plan to count as complete. The first Gazebo run's plan had 99.68 to 99.76 % on
@@ -88,7 +90,7 @@ RC=$?
 [ $RC -ne 0 ] && { cat "$OUT/room_gen.log"; exit 2; }
 [ -f "$ROOM_DIR/$WORLD_SDF" ] || { echo "no $WORLD_SDF generated: set ROOM_PASS_REPO to the source checkout (see $OUT/room_gen.log)"; exit 2; }
 ROOM_H=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['room']['height'])" "$ROOM_DIR/room_manifest.json") || exit 2
-Z_BAND=${ROOM_PASS_Z_BAND:-0.3,$(python3 -c "print(round($ROOM_H - 0.3, 3))")}
+Z_BAND=${ROOM_PASS_Z_BAND:-0.6,$(python3 -c "print(round($ROOM_H - 0.4, 3))")}
 Z_LO=${Z_BAND%%,*}; Z_HI=${Z_BAND##*,}
 # the band clip makes the plan's z range; the manager keeps the same limits
 python3 - "$Z_LO" "$Z_HI" "$ROOM_H" <<'PY' || exit 2

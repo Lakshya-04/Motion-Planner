@@ -97,3 +97,14 @@ def test_ceiling_face_is_scored_like_a_wall_on_its_own_plane():
     m = rv.measure(plan(ceil), np.array(rows))
     assert m['faces'][0]['coverage_percent'] > 99.0 and m['passed']
     assert rv.measure(plan(ceil), np.array([[0.0, x, y, 2.6, 10.0] for x in xs for y in xs]))['faces'][0]['working_samples'] == 0
+
+
+def test_band_cut_is_reported_against_the_whole_face():
+    f = dict(EAST, full_area_m2=2.0)            # the plan covers a 1 m^2 band of a 2 m^2 face
+    ys = np.arange(-0.5, 0.5001, 0.01)
+    zs = np.arange(1.0, 2.0001, 0.01)
+    m = rv.measure(plan(f), sweep(2.065, ys, zs))
+    assert m['faces'][0]['coverage_percent'] > 99.0
+    assert m['faces'][0]['coverage_of_full_face_percent'] == pytest.approx(m['faces'][0]['coverage_percent'] / 2.0, abs=0.01)
+    assert m['coverage_total_of_full_faces_percent'] == pytest.approx(50.0, abs=1.0)
+    assert m['passed']                          # the pass bar is on the planned band, the whole-face figure is not hidden next to it

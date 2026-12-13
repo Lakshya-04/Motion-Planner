@@ -87,6 +87,10 @@ TEST(RoomPlanIo, ClipsTheWallsToAHeightBand)
     EXPECT_NEAR(z_hi, 2.3, 1e-9);
     EXPECT_NEAR(z_lo, 0.3, 1e-9);
   }
+  ASSERT_EQ(scene.full_area_m2.size(), 4U);
+  EXPECT_NEAR(scene.full_area_m2[0], kW * kH, 1e-9);   // the uncut east wall
+  EXPECT_NEAR(scene.patches[0].width() * scene.patches[0].height(), kW * 2.0, 1e-9);
+  EXPECT_NEAR(roomPlanToJson(RoomCoveragePlan{}, scene, RoomPlanMeta{}).at("faces")[0].at("full_area_m2").get<double>(), kW * kH, 1e-9);
   EXPECT_THROW(clipWallsToBand(scene, 3.0, 4.0), std::invalid_argument);
   EXPECT_THROW(clipWallsToBand(scene, 1.0, 1.0), std::invalid_argument);
 }

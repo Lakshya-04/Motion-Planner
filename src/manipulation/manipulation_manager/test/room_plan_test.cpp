@@ -189,6 +189,9 @@ TEST(RoomPlan, CoveragePerFaceAndInTotalFromTheColumnOutcomes)
   EXPECT_EQ(j.at("faces").size(), 2U);
   EXPECT_EQ(j.at("faces")[1].at("name"), "north");
   EXPECT_NEAR(j.at("coverage_total_percent").get<double>(), s.total_percent, 1e-12);
+  // the plan has no cut band here: the whole-face figures equal the band figures
+  EXPECT_NEAR(s.total_of_full_faces_percent, s.total_percent, 1e-9);
+  EXPECT_NEAR(s.faces[0].coverage_of_full_face_percent, s.faces[0].coverage_percent, 1e-9);
   // nothing run: zero everywhere, and a face without columns stays at zero
   const auto none = summarizeRoomCoverage(plan, cols, {}, {}, {});
   EXPECT_EQ(none.total_percent, 0.0);
@@ -212,4 +215,18 @@ TEST(RoomPlan, VerifyResultCarriesTheRoomBlockOnlyInRoomMode)
   EXPECT_NEAR(j["room"]["faces"][0]["coverage_percent"].get<double>(), 100.0, 1e-9);
   EXPECT_NEAR(j["room"]["faces"][1]["coverage_percent"].get<double>(), 90.0, 1e-9);
   EXPECT_NEAR(j["coverage_percent"].get<double>(), 100.0, 1e-9);   // the columns figure is unchanged
+}
+
+TEST(RoomPlan, ACutBandShowsAsLessThanTheWholeFace)
+{
+  auto j = roomPlanJson();
+  j["faces"][0]["full_area_m2"] = 12.0;   // the east face is 6 m2 in the plan, 12 m2 whole
+  const auto plan = parseRoomPlan(j.dump());
+  const auto cols = buildRoomColumns(plan, options());
+  const auto s = summarizeRoomCoverage(plan, cols, {0, 1, 2, 3, 4, 5}, {}, {});
+  EXPECT_NEAR(s.faces[0].coverage_percent, 100.0, 1e-9);
+  EXPECT_NEAR(s.faces[0].coverage_of_full_face_percent, 50.0, 1e-9);
+  EXPECT_NEAR(s.faces[1].coverage_of_full_face_percent, 90.0, 1e-9);   // an uncut face keeps its figure
+  EXPECT_NEAR(s.total_of_full_faces_percent, (100.0 * 6.0 + 90.0 * 8.0) / (12.0 + 8.0), 1e-9);
+  EXPECT_GT(s.total_percent, s.total_of_full_faces_percent);
 }
