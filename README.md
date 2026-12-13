@@ -88,6 +88,15 @@ The MuJoCo tall-wall run above, drawn from the recorded joint states with `rende
 with the contact force trace and a close-up of the tool (the gif is a smaller copy, 560 px wide at 6 fps; [mp4](docs/media/latest_mujoco_tall.mp4)). How the media is made:
 [docs/sim_mujoco.md](docs/sim_mujoco.md#rendering-photos-and-videos). There is no video of the Gazebo run (no film was recorded for it).
 
+Filmed MuJoCo wall pass with a collision score (2026-12-07, `two_panels_tall`, JTAC contact controller at 0.02 m/s, stand navigation and wall dock on):
+every planned column was executed (100 % of the columns, 0 failed segments), peak contact force 37.8 N. The measured collision scorer
+([docs/collision_scorer.md](docs/collision_scorer.md)) found 0 collisions: the only contacts are the tool pad on the target wall inside the
+contact, press and connector stages, and the verdict is marked verified (recording clock from the recorder's sidecar). Limits: the coverage figure
+counts planned columns, not painted wall area; the scorer reads MuJoCo's own contacts; the offline planning-model audit
+([#349](https://github.com/Lakshya-04/Motion-Planner/pull/349)) has not been run against this recording yet. Video: [mp4](docs/media/wall_pass_mujoco_filmed.mp4).
+
+![A filmed two-panel MuJoCo wall pass with zero scored collisions](docs/media/wall_pass_mujoco_filmed.gif)
+
 Later runs, measured on the maintainer's machine (2 to 3 runs each, so small samples):
 
 - **Gazebo, one wall, after the wall-face planning-scene fix (#308):** 3 runs, each 10 of 10 columns, 8 contact connectors, 0 fallbacks.
