@@ -258,8 +258,10 @@ int main(int argc, char ** argv)
             ContactObs o;
             o.a = names.first;
             o.b = names.second;
-            o.a_is_object = c.body_type_1 == collision_detection::BodyTypes::WORLD_OBJECT;
-            o.b_is_object = c.body_type_2 == collision_detection::BodyTypes::WORLD_OBJECT;
+            // By name, not by c.body_type_*: those flags came back swapped in a real run (the robot link flagged as
+            // the world object), which turned every pad-on-wall contact into a link_world collision.
+            o.a_is_object = !model->hasLinkModel(o.a) && scene->getWorld()->hasObject(o.a);
+            o.b_is_object = !model->hasLinkModel(o.b) && scene->getWorld()->hasObject(o.b);
             o.depth = std::abs(c.depth);
             obs.push_back(o);
           }
