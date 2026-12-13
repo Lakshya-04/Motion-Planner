@@ -316,8 +316,9 @@ def test_no_link_log_at_all_lists_arm_links(tmp_path):
     assert _clean(tmp_path, SIM)['verified'] is True   # MuJoCo link scan: no Gazebo reasons
 
 
-def _audit(events=(), states=500):
-    return dict(model='planning_scene_acm', count=len(events), checked_states=states, events=list(events))
+def _audit(events=(), states=500, verified=True, reasons=()):
+    return dict(model='planning_scene_acm', count=len(events), checked_states=states, events=list(events),
+                verified=verified, unverified_reasons=list(reasons))
 
 
 def test_audit_makes_self_contact_measured_and_its_events_count(tmp_path):
@@ -330,6 +331,17 @@ def test_audit_makes_self_contact_measured_and_its_events_count(tmp_path):
     assert r['events'][0]['segment'] == 'wall_column_4_contact'
     clean = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=_audit())
     assert clean['verified'] and clean['count'] == 0
+
+
+def test_unverified_audit_measures_nothing_and_its_reasons_carry_over(tmp_path):
+    a = _audit(verified=False, reasons=['joint log has no base pose: the base is assumed at the origin of the scene frame'])
+    r = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0, audit=a)
+    assert not r['verified'] and 'arm_links' in r['unmeasured']
+    assert any('collision audit not verified' in x and 'base pose' in x for x in r['unverified_reasons'])
+    ev = dict(kind='self', pair='a <-> b', t=W0 + 50)
+    r = S(MANAGER, _gz_check(self_collide='false'), _write(tmp_path, burst(36, 72)), wall_start=W0,
+          audit=_audit([ev], verified=False))
+    assert r['count'] == 1   # its events still count, only its zero is not trusted
 
 
 def test_audit_that_checked_nothing_measures_nothing_and_other_gaps_stay(tmp_path):

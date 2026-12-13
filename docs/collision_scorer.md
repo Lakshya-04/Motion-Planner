@@ -118,6 +118,10 @@ topic before its first message, and the cost of about 30 sensors at 100 Hz (they
 A geometric self and robot-against-scene check of the states the run visited (an audit tool writes it; the scorer only reads
 it). Put it next to `run.csv`; `collision_score.py` picks it up and `score(..., audit=dict)` takes it parsed.
 
+The audit counts as a measurement only when its own `verified` is true. An audit with `verified` false or missing (no stage windows,
+the base assumed at the origin, ...) still adds its events, but its zero is not trusted: its `unverified_reasons` come back as
+`collision audit not verified: ...` and `arm_links` stays unmeasured.
+
     {"model": "planning_scene_acm",     # what was checked against what (free text; the allowed-collision matrix used)
      "checked_states": 1200,            # number of robot states checked, must be > 0
      "count": 1,                        # number of events, must equal len(events)
