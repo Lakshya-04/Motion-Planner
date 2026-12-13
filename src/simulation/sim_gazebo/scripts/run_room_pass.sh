@@ -31,6 +31,10 @@
 #   ROOM_PASS_CEILING_GAP=0.7        the arm base (lift + 1.17 m) stays this far below the ceiling plane: the lift stroke is cut to it (default 1.5 m becomes
 #                                    0.795 m in the default room). Third Gazebo run: strokes ended at lift 0.97 to 1.06 m with the shoulder link (origin 0.18 m above
 #                                    the arm base), upper arm and forearm (elbow at z 2.48) against the scene's ceiling plane (2.57 m); 0.5 m was too little
+#   ROOM_PASS_STAND_ABORT=4          after this many columns in a row that failed at one stand, give up the rest of the stand (reported as failed columns) and
+#                                    go on to the next stand (manager stand_abort_after_failed_columns, 0 = try every column)
+#   ROOM_PASS_JOG_MAX_RAD=5.0 / _JOG_SPEED=0.3   the recovery jog toward the stow pose may move a joint this far (rad) and this fast: a wrist that had turned
+#                                    4.71 rad the other way made the 2.5 rad default refuse the jog (room run 4); the straight joint-space line is not collision checked
 #   ROOM_PASS_MAX_STROKE=0.4         cut every column into strokes of at most this many metres, each with its own dock (manager room_max_stroke_m, 0 = whole
 #                                    columns of 1.6 m: the arm's IK drifted along those, see docs/sim_gazebo.md); the single-wall passes use 0.3 m strokes
 #   ROOM_PASS_PAD=0.065              the tcp plane lies this far behind the physical face (the tool tip ends 6.5 cm short of the tcp)
@@ -120,6 +124,9 @@ fi
 ROOM_PLAN=$OUT/room_plan.json
 # the lift stroke the plan used (cut below the ceiling when it has one): the manager's dock IK gets the same limit
 LIFT_EFF=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['reach']['lift_max_m'])" "$ROOM_PLAN") || exit 2
+# a rising piece lifts the lift about as far as the tool rises (room run 4: dock at lift 0.75 to 0.83, end of the piece at 1.10 to 1.16, arm against the
+# ceiling plane and the lift carriage), so the dock may use only the lift stroke left after one piece: cap minus the piece length (not below 0.2 m)
+LIFT_DOCK=$(python3 -c "import sys; print(max(0.2, round(float(sys.argv[1]) - float(sys.argv[2]), 3)))" "$LIFT_EFF" "${ROOM_PASS_MAX_STROKE:-0.4}") || exit 2
 python3 -m scenario_sync.room_gz stand-scenes "${ROOM_ARGS[@]}" "$OUT/scenes" "$ROOM_PLAN" --pad "$PAD" --step "$SCENE_STEP" "${CEIL_SCENE[@]}" || exit 2
 SCENE0=$OUT/scenes/scene_stand_0.pcd
 
@@ -166,7 +173,10 @@ manipulation_manager:
     dock_ik_reach_m: ${MULTI_STAND_ARM_REACH:-1.3}
     dock_ik_lift_joint: 0
     dock_ik_lift_min_m: 0.0
-    dock_ik_lift_max_m: $LIFT_EFF
+    dock_ik_lift_max_m: $LIFT_DOCK
+    stand_abort_after_failed_columns: ${ROOM_PASS_STAND_ABORT:-4}
+    recovery_jog_max_rad: ${ROOM_PASS_JOG_MAX_RAD:-5.0}
+    recovery_jog_speed: ${ROOM_PASS_JOG_SPEED:-0.3}
     dock_ik_lift_cost_weight: ${MULTI_STAND_LIFT_COST_WEIGHT:-2.0}
     recovery_keeps_branch: ${MULTI_STAND_RECOVERY_KEEPS_BRANCH:-false}
     dock_approach_extra_m: ${MULTI_STAND_APPROACH_EXTRA:-0.1}

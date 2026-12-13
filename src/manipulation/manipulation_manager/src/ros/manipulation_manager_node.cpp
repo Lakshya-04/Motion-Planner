@@ -92,6 +92,7 @@
 #include "manipulation_manager/core/travel_pose.hpp"
 #include "manipulation_manager/core/wall_direction.hpp"
 #include "manipulation_manager/core/room_plan.hpp"
+#include "manipulation_manager/core/stand_abort.hpp"
 #include "manipulation_manager/ros/coverage/coverage_output_json_source.hpp"
 #include "manipulation_manager/ros/coverage/ros_coverage_source.hpp"
 #include "manipulation_manager/ros/execution/jtac_execution_adapter.hpp"
@@ -509,6 +510,9 @@ public:
     room_plan_path_ = this->declare_parameter<std::string>("room_plan_path", "");
     // Room mode: cut every column into strokes of at most this many metres (0 = the plan's columns as they are), each with its own dock.
     room_max_stroke_m_ = this->declare_parameter<double>("room_max_stroke_m", 0.0);
+    // After this many columns in a row that failed at one stand, the rest of the stand's columns are given up (recorded as failed
+    // and skipped in the ledger) and the loop goes on to the next stand. 0 = off (every column is tried, as before).
+    stand_abort_after_failed_ = std::max<int>(0, this->declare_parameter<int>("stand_abort_after_failed_columns", 0));
     // A shell command that takes the wall out of the planning scene. With it (and the arrival command, which
     // puts the wall back) a failed retract or stow is retried once without the wall: a tool left in the
     // wall box has a start state in collision, and no planner will move it out of one.
@@ -1519,6 +1523,7 @@ private:
           dock_branch_seed_.clear();
         }
         const auto order = orderColumns(visit_columns[s], sel);
+        StandAbortRule abort_rule(stand_abort_after_failed_);
         for (size_t k = 0; k < order.size(); ++k) {
           const size_t c = order[k];
           if (stop()) {
@@ -1529,7 +1534,18 @@ private:
             wall_dir_ = room_cols_.wall_dir[ids[c]];   // a corner stand works on two walls
           }
           setNextInStand(k + 1 < order.size() ? &sel[order[k + 1]] : nullptr, k + 1 < order.size() ? ids[order[k + 1]] : 0);
-          tracker_.columnFinished(s, ids[c], runColumnWithRetry(sel[c], ids[c]));
+          const auto outcome = runColumnWithRetry(sel[c], ids[c]);
+          tracker_.columnFinished(s, ids[c], outcome);
+          if (abort_rule.onColumn(outcome == ColumnOutcome::kFailed) && k + 1 < order.size() && !stop()) {
+            RCLCPP_ERROR(
+              this->get_logger(), "stand %zu: %d columns in a row failed, giving up its remaining %zu column(s)", s,
+              abort_rule.failedInRow(), order.size() - k - 1);
+            for (size_t r = k + 1; r < order.size(); ++r) {
+              tracker_.columnFinished(s, ids[order[r]], ColumnOutcome::kFailed);
+              ledger_.markSkipped(ids[order[r]], static_cast<int>(s), SkipReason::kPlanFailed);
+            }
+            break;
+          }
         }
         setNextInStand(nullptr, 0);
         connector_carry_ = false;
@@ -3564,6 +3580,7 @@ private:
   std::string wall_clear_command_;
   std::string room_plan_path_;
   double room_max_stroke_m_{0.0};
+  int stand_abort_after_failed_{0};
   bool room_mode_{false};                  ///< this task runs a room plan
   RoomPlan room_plan_;
   RoomColumns room_cols_;

@@ -140,6 +140,7 @@ test | column_ordering_test | manipulation_manager_core | src/manipulation/manip
 test | coverage_feasibility_analyzer_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/coverage_feasibility_analyzer_test.cpp | 
 test | coverage_plan_intents_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/coverage_plan_intents_test.cpp | 
 test | room_plan_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/room_plan_test.cpp | 
+test | stand_abort_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/stand_abort_test.cpp | 
 test | coverage_output_json_source_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/coverage_output_json_source_test.cpp | 
 test | coverage_task_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/coverage_task_test.cpp | 
 test | dock_ik_selector_test | manipulation_manager_core | src/manipulation/manipulation_manager/test/dock_ik_selector_test.cpp |

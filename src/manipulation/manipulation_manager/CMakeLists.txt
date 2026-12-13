@@ -277,6 +277,11 @@ if(BUILD_TESTING)
     target_link_libraries(coverage_plan_intents_test ${PROJECT_NAME}_core core_types::core_types)
   endif()
 
+  ament_add_gtest(stand_abort_test test/stand_abort_test.cpp)
+  if(TARGET stand_abort_test)
+    target_include_directories(stand_abort_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  endif()
+
   ament_add_gtest(room_plan_test test/room_plan_test.cpp)
   if(TARGET room_plan_test)
     target_link_libraries(room_plan_test ${PROJECT_NAME}_core core_types::core_types)
